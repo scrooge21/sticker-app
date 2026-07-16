@@ -1,0 +1,6 @@
+uploads/
+output/
+__pycache__/
+*.pyc
+.git
+youtube_cookies.txt

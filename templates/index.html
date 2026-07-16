@@ -1,0 +1,2287 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Стикеровка — mp4 → видеостикер</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* font-display:block — ждём загрузки шрифта перед первой отрисовкой текста,
+     вместо показа временного системного шрифта (FOUT). Иначе превью в момент
+     набора текста может на долю секунды отличаться от того, что попадёт в
+     итоговый рендер через ffmpeg (тот всегда использует точный файл шрифта). */
+  @font-face{ font-family:'StkMarck'; src:url('/static/fonts/MarckScript-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkCaveat'; src:url('/static/fonts/Caveat-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkBadScript'; src:url('/static/fonts/BadScript-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkNeucha'; src:url('/static/fonts/Neucha-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkMontserrat'; src:url('/static/fonts/Montserrat-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkRubik'; src:url('/static/fonts/Rubik-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkOswald'; src:url('/static/fonts/Oswald-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkComfortaa'; src:url('/static/fonts/Comfortaa-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkUnbounded'; src:url('/static/fonts/Unbounded-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkPlayfair'; src:url('/static/fonts/PlayfairDisplay-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkYeseva'; src:url('/static/fonts/YesevaOne-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkAmatic'; src:url('/static/fonts/AmaticSC-Bold.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkRuslan'; src:url('/static/fonts/RuslanDisplay-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkStalinist'; src:url('/static/fonts/StalinistOne-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkPacifico'; src:url('/static/fonts/Pacifico-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkLobster'; src:url('/static/fonts/Lobster-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkAnton'; src:url('/static/fonts/Anton-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkBangers'; src:url('/static/fonts/Bangers-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkGolos'; src:url('/static/fonts/GolosText-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkIstok'; src:url('/static/fonts/IstokWeb-Regular.ttf'); font-display:block; }
+  @font-face{ font-family:'StkRedHat'; src:url('/static/fonts/RedHatDisplay-Variable.ttf'); font-weight:700; font-display:block; }
+  @font-face{ font-family:'StkBungee'; src:url('/static/fonts/Bungee-Regular.ttf'); font-display:block; }
+
+  :root{
+    --bg:#101114;
+    --panel:#17181c;
+    --panel-2:#1d1f24;
+    --line:#2a2c31;
+    --text:#ecedef;
+    --muted:#8b8d95;
+    --accent:#5b8cff;
+    --accent-2:#c6ff3d;
+    --danger:#ff6b6b;
+    --chk-a:#232429;
+    --chk-b:#191a1e;
+    /* Максимальная высота превью видео. Ограничивает плашку сверху и снизу,
+       чтобы ВЕРТИКАЛЬНОЕ (портретное) видео не растягивало превью на весь
+       экран и не перекрывало собой остальной интерфейс — см. .videoWrap /
+       video.src-preview ниже. На мобильных переопределяется на меньшее
+       значение (там превью ещё и зафиксировано сверху экрана). */
+    --preview-cap: min(62vh, 620px);
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{
+    background:var(--bg);
+    color:var(--text);
+    font-family:'Inter',sans-serif;
+    min-height:100vh;
+    padding:48px 24px calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+  .wrap{max-width:1080px;margin:0 auto;}
+
+  .eyebrow{
+    font-family:'JetBrains Mono',monospace;
+    font-size:12px;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--accent-2);
+    display:flex;align-items:center;gap:10px;
+    margin-bottom:14px;
+  }
+  .eyebrow::before{
+    content:"";
+    width:7px;height:7px;border-radius:50%;
+    background:var(--accent-2);
+    box-shadow:0 0 10px var(--accent-2);
+  }
+  h1{
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:700;
+    font-size:clamp(30px,4vw,44px);
+    line-height:1.08;
+    margin:0 0 12px;
+    letter-spacing:-0.01em;
+  }
+  h1 span{color:var(--accent);}
+  .lede{
+    color:var(--muted);
+    font-size:15.5px;
+    max-width:620px;
+    line-height:1.55;
+    margin-bottom:40px;
+  }
+  .spec{
+    display:flex;gap:10px;flex-wrap:wrap;margin-bottom:44px;
+  }
+  .spec span{
+    font-family:'JetBrains Mono',monospace;
+    font-size:11.5px;
+    color:var(--muted);
+    border:1px solid var(--line);
+    border-radius:6px;
+    padding:5px 10px;
+  }
+  .spec b{color:var(--text);font-weight:500;}
+
+  .stage{
+    display:grid;
+    grid-template-columns:76px 1.1fr .9fr;
+    gap:20px;
+    align-items:start;
+  }
+  @media (max-width:820px){ .stage{grid-template-columns:1fr;} }
+
+  /* --- Левая узкая панель вкладок (как в CapCut): Исходник / Текст / Эффекты.
+     Переключает видимость соответствующей карточки настроек, чтобы всё
+     нужное (источник, текст, эффекты) помещалось в зону видимости, а не
+     требовало долгого скролла по одной длинной странице. --- */
+  .railNav{
+    position:sticky;top:12px;
+    display:flex;flex-direction:column;gap:6px;
+    background:var(--panel);border:1px solid var(--line);border-radius:16px;
+    padding:10px 6px;
+  }
+  .railBtn{
+    display:flex;flex-direction:column;align-items:center;gap:5px;
+    background:transparent;border:none;color:var(--muted);
+    padding:10px 4px;border-radius:11px;cursor:pointer;
+    font-family:'Inter',sans-serif;font-size:10.5px;line-height:1.15;
+    transition:.15s background,.15s color;
+  }
+  .railBtn svg{width:20px;height:20px;flex:none;}
+  .railBtn:hover{background:var(--panel-2);color:var(--text);}
+  .railBtn.active{background:var(--accent);color:#0b0d12;font-weight:600;}
+  @media (max-width:820px){
+    .railNav{
+      position:sticky;top:0;z-index:61;
+      flex-direction:row;justify-content:space-between;
+      width:100%;border-radius:12px;margin-bottom:14px;
+      overflow-x:auto;
+    }
+    .railBtn{flex:1;min-width:64px;}
+  }
+
+  .tabPanel{display:none;}
+  .tabPanel.active{display:block;}
+
+  /* --- «Главный экран» (превью) на мобильных: как в CapCut, превью
+     закреплено сверху экрана независимо от прокрутки панели настроек.
+     На мобильных .stage — одна колонка, поэтому обычный sticky не может
+     удержать превью в поле зрения на протяжении ВСЕЙ длинной прокрутки
+     (настройки + текст + эффекты). Вместо этого, пока источник загружен
+     (body.hasVideo, ставится в JS вместе с videoWrap.style.display='block'),
+     превью переключается на position:fixed — компактная плашка прибита
+     к верху вьюпорта, а вся остальная страница (обе колонки .stage)
+     прокручивается под ней как единая нижняя зона. Место под плашку
+     резервируется через --mp-h (высота реального превью, считается в JS
+     на onloadedmetadata/resize, т.к. заранее её не знать — зависит от
+     соотношения сторон исходного видео). */
+  @media (max-width:820px){
+    :root{ --preview-cap: 44vh; }
+    body.hasVideo{
+      padding-top:calc(var(--mp-h, 200px) + 22px);
+    }
+    body.hasVideo .videoWrap{
+      position:fixed;
+      top:0; top:max(10px, env(safe-area-inset-top, 0px));
+      left:0; right:0; margin:0 auto;
+      width:min(78vw, 300px);
+      max-height:var(--preview-cap);
+      z-index:60;
+      box-shadow:0 14px 30px -10px rgba(0,0,0,.75);
+    }
+    /* карточки настроек не должны заезжать под фиксированную плашку превью
+       (актуально в первый момент, до того как JS посчитает точную --mp-h) */
+    body.hasVideo .left-col{ position:relative; z-index:1; }
+  }
+
+  .card{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:16px;
+    padding:24px;
+    margin-bottom:20px;
+  }
+  .card h2{
+    font-family:'Space Grotesk',sans-serif;
+    font-size:15px;
+    font-weight:600;
+    margin:0 0 18px;
+    display:flex;align-items:center;gap:8px;
+  }
+  .card h2 em{
+    font-style:normal;
+    font-family:'JetBrains Mono',monospace;
+    font-size:11px;
+    color:var(--muted);
+    border:1px solid var(--line);
+    border-radius:5px;
+    padding:2px 6px;
+  }
+
+  .srctabs{display:flex;gap:6px;margin-bottom:16px;}
+  .srctabs button{
+    flex:1;background:var(--panel-2);border:1px solid var(--line);color:var(--muted);
+    padding:9px 8px;border-radius:8px;font-family:'Inter',sans-serif;font-size:13px;
+    cursor:pointer;transition:.15s;
+  }
+  .srctabs button.active{background:var(--accent);color:#0b0d12;border-color:var(--accent);font-weight:600;}
+  .srcpane{display:none;}
+  .srcpane.active{display:block;}
+
+  .urlrow{display:flex;gap:8px;}
+  .urlrow input[type=text]{
+    flex:1;background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    border-radius:8px;padding:10px 11px;font-family:'Inter',sans-serif;font-size:13.5px;
+  }
+  .urlrow button{
+    background:var(--accent);color:#0b0d12;border:none;border-radius:8px;
+    padding:0 16px;font-family:'Space Grotesk',sans-serif;font-weight:700;
+    font-size:13px;cursor:pointer;white-space:nowrap;
+  }
+  .urlrow button:disabled{background:var(--line);color:var(--muted);cursor:not-allowed;}
+  .urlstatus{margin-top:10px;font-size:12.5px;color:var(--muted);min-height:16px;}
+  .urlstatus.err{color:var(--danger);}
+  .urlstatus.ok{color:var(--accent-2);}
+
+  .bgnote{
+    margin-top:8px;font-size:11.5px;color:var(--muted);line-height:1.5;
+    background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;
+  }
+
+  /* dropzone */
+  .drop{
+    border:1.5px dashed var(--line);
+    border-radius:12px;
+    padding:34px 18px;
+    text-align:center;
+    cursor:pointer;
+    transition:.15s border-color, .15s background;
+    color:var(--muted);
+  }
+  .drop:hover, .drop.drag{
+    border-color:var(--accent);
+    background:rgba(91,140,255,.06);
+  }
+  .drop svg{margin-bottom:10px;opacity:.8;}
+  .drop .fname{color:var(--text);font-weight:500;margin-top:6px;font-size:13.5px;word-break:break-all;}
+  input[type=file]{display:none;}
+
+  /* видео + рамка обрезки + маркер текста — прилипает к верху при прокрутке,
+     чтобы экран (превью) оставался виден, пока редактируются настройки ниже */
+  .videoWrap{
+    position:sticky;top:12px;z-index:6;
+    width:100%;max-height:var(--preview-cap);margin-bottom:16px;display:none;
+    border-radius:10px;overflow:hidden;background:#000;
+    touch-action:none;
+    box-shadow:0 12px 30px -12px rgba(0,0,0,.6);
+  }
+  /* width:100% + height:auto + max-height вместе позволяют браузеру
+     ПРОПОРЦИОНАЛЬНО ужимать и высоту, и ширину видео, когда оно портретное
+     (иначе высота, посчитанная только по ширине, могла быть в разы больше
+     видимой области и вылезать поверх остального интерфейса). Видео при
+     этом остаётся прижатым к левому верхнему углу .videoWrap (без
+     центрирования), поэтому рамка обрезки/текстовая метка, которые
+     считаются от video.clientWidth/clientHeight, продолжают совпадать с
+     реальным видео и для портретных, и для альбомных роликов. */
+  video.src-preview{
+    display:block;width:100%;height:auto;
+    max-height:var(--preview-cap);
+    background:#000;
+  }
+
+  /* --- приблизительные CSS-анимации для превью динамических эффектов
+     (мигание/дрожание/искажение/сияние контура). Точный результат всегда
+     считает ffmpeg на сервере — здесь только "на глаз". Если выбраны сразу
+     и "Дрожание", и "Искажение" — в превью анимируется только одно из них
+     (обе используют transform), но на самом стикере применяются оба. */
+  @keyframes fxBlinkKF{ 0%,100%{opacity:1;} 50%{opacity:calc(1 - var(--fxBlinkAmt, 0.4));} }
+  .videoWrap.fxBlink video.src-preview{ animation:fxBlinkKF .6s ease-in-out infinite; }
+
+  @keyframes fxShakeKF{
+    0%{ transform:translate(0,0); }
+    25%{ transform:translate(calc(var(--fxShakeAmp,4px) * -1), var(--fxShakeAmp,4px)); }
+    50%{ transform:translate(var(--fxShakeAmp,4px), calc(var(--fxShakeAmp,4px) * -1)); }
+    75%{ transform:translate(calc(var(--fxShakeAmp,4px) * -1), calc(var(--fxShakeAmp,4px) * -1)); }
+    100%{ transform:translate(0,0); }
+  }
+  .videoWrap.fxShake video.src-preview{ animation:fxShakeKF .35s steps(4) infinite; }
+
+  @keyframes fxDistortKF{
+    0%,100%{ transform:skewX(0deg); }
+    50%{ transform:skewX(var(--fxDistortSkew,3deg)); }
+  }
+  .videoWrap.fxDistort video.src-preview{ animation:fxDistortKF .25s ease-in-out infinite; }
+
+  @keyframes fxGlowKF{
+    0%,100%{ box-shadow:0 0 6px 0 var(--accent-2), inset 0 0 20px -6px var(--accent-2); }
+    50%{ box-shadow:0 0 var(--fxGlowSpread,16px) 2px var(--accent-2), inset 0 0 30px -4px var(--accent-2); }
+  }
+  .videoWrap.fxGlow{ animation:fxGlowKF 1.2s ease-in-out infinite; }
+
+  .effectPixelCanvas{
+    position:absolute;top:0;left:0;width:100%;height:auto;
+    max-height:var(--preview-cap);
+    object-fit:contain;
+  }
+  .effectOverlay{
+    position:absolute;inset:0;pointer-events:none;
+    transition:box-shadow .15s ease;
+  }
+
+  .cropBox{
+    position:absolute;border:2px solid var(--accent-2);
+    box-shadow:0 0 0 2000px rgba(0,0,0,.45);
+    cursor:move;display:none;
+  }
+  /* в режиме "обрезать по краям" рамка только показывает результат —
+     перетаскивать её нельзя (позиция задаётся сеткой/лицом), поэтому
+     кликам сквозь неё не мешаем */
+  .cropBox.readonly{cursor:default;pointer-events:none;}
+  .cropBox .handle{
+    position:absolute;right:-7px;bottom:-7px;width:16px;height:16px;
+    background:var(--accent-2);border-radius:50%;cursor:nwse-resize;
+    border:2px solid #0b0d12;
+  }
+  .textMarker{
+    position:absolute;transform:translate(-50%,-50%);
+    pointer-events:auto;cursor:grab;user-select:none;display:none;
+  }
+  .textMarker:active{cursor:grabbing;}
+  .txtInner{
+    position:relative;white-space:pre;padding:4px 12px;
+    text-shadow:0 0 3px rgba(0,0,0,.8);
+    border:1px dashed rgba(198,255,61,.75);
+    border-radius:4px;
+    transform-origin:center center;
+  }
+  /* правый нижний угол — ТОЛЬКО размер (как в CapCut/InShot: тянешь дальше
+     от центра — крупнее шрифт, ближе — мельче; угол наклона не меняется) */
+  .txtHandle{
+    position:absolute;right:-15px;bottom:-15px;width:20px;height:20px;
+    background:var(--accent-2);border-radius:50%;cursor:nwse-resize;
+    border:2px solid #0b0d12;box-shadow:0 2px 6px rgba(0,0,0,.4);
+    touch-action:none;
+  }
+  .txtHandle::after{
+    content:"";position:absolute;inset:5px;border-radius:50%;background:#0b0d12;opacity:.5;
+  }
+  /* левый нижний угол — ТОЛЬКО наклон (крутишь вокруг центра — меняется
+     только угол поворота; размер шрифта не трогается) — отдельная ручка,
+     как в CapCut/InShot */
+  .txtHandleRotate{
+    position:absolute;left:-15px;bottom:-15px;width:20px;height:20px;
+    background:var(--accent);border-radius:50%;cursor:grab;
+    border:2px solid #0b0d12;box-shadow:0 2px 6px rgba(0,0,0,.4);
+    touch-action:none;
+    display:flex;align-items:center;justify-content:center;
+    font-size:12px;line-height:1;color:#0b0d12;font-weight:700;
+    user-select:none;
+  }
+  .txtHandleRotate:active{cursor:grabbing;}
+  .txtDelete{
+    position:absolute;top:-13px;right:-13px;width:24px;height:24px;border-radius:50%;
+    background:#1d1f24;border:1px solid var(--line);color:var(--text);
+    font-size:14px;line-height:1;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 2px 6px rgba(0,0,0,.4);
+  }
+  .txtDelete:hover{border-color:var(--danger);color:var(--danger);}
+
+  /* --- кнопка "Добавить текст" и панель редактора текста --- */
+  .addTextBtn{
+    display:flex;align-items:center;gap:10px;width:100%;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    border-radius:10px;padding:12px 14px;cursor:pointer;transition:.15s;
+    font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:13.5px;
+  }
+  .addTextBtn:hover{border-color:var(--accent);}
+  .addTextBtn .aaIcon{
+    display:flex;align-items:center;justify-content:center;
+    width:30px;height:30px;border-radius:8px;flex:0 0 auto;
+    background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#0b0d12;
+  }
+  .addTextBtn.active{border-color:var(--accent-2);color:var(--accent-2);}
+
+  .textEditor{margin-top:16px;}
+
+  .ttabs{display:flex;gap:6px;margin-top:18px;border-bottom:1px solid var(--line);padding-bottom:0;}
+  .ttab{
+    flex:1;background:transparent;border:none;color:var(--muted);
+    padding:9px 4px;font-family:'Inter',sans-serif;font-size:12.5px;cursor:pointer;
+    border-bottom:2px solid transparent;margin-bottom:-1px;transition:.15s;
+  }
+  .ttab.active{color:var(--accent-2);border-bottom-color:var(--accent-2);font-weight:600;}
+  .tpane{display:none;}
+  .tpane.active{display:block;}
+
+  .styleBtnRow{display:flex;gap:8px;}
+  .styleToggle{
+    width:44px;height:40px;background:var(--panel-2);border:1px solid var(--line);
+    color:var(--text);border-radius:8px;cursor:pointer;font-size:15px;transition:.15s;
+  }
+  .styleToggle:hover{border-color:var(--accent);}
+  .styleToggle.active{background:var(--accent-2);color:#0b0d12;border-color:var(--accent-2);}
+
+  .chipRow{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px;}
+  .fxGroupLabel{
+    font-family:'JetBrains Mono',monospace;font-size:10.5px;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--muted);margin:14px 0 6px;
+  }
+  .fxGroupLabel:first-child{margin-top:0;}
+  .chip{
+    background:var(--panel-2);border:1px solid var(--line);color:var(--muted);
+    border-radius:20px;padding:8px 14px;font-family:'Inter',sans-serif;font-size:12.5px;
+    cursor:pointer;transition:.15s;
+  }
+  .chip:hover{border-color:var(--accent);}
+  .chip.active{background:var(--accent-2);color:#0b0d12;border-color:var(--accent-2);font-weight:600;}
+
+  /* --- чипы анимаций «как в CapCut»: живое превью прямо в чипе --- */
+  .animChip{
+    display:flex;flex-direction:column;align-items:center;gap:6px;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--muted);
+    border-radius:12px;padding:8px 6px 7px;font-family:'Inter',sans-serif;font-size:11px;
+    cursor:pointer;transition:.15s;width:64px;flex:0 0 auto;
+  }
+  .animChip:hover{border-color:var(--accent);}
+  .animChip.active{background:rgba(198,255,61,.12);color:var(--accent-2);border-color:var(--accent-2);font-weight:600;}
+  .animChip .animPreviewBox{
+    width:100%;height:30px;display:flex;align-items:center;justify-content:center;
+    overflow:hidden;border-radius:7px;background:#0b0d12;
+  }
+  .animChip .animPreviewBox b{
+    font-family:'Space Grotesk',sans-serif;font-size:15px;color:var(--text);
+    display:inline-block;animation-duration:1.6s;animation-iteration-count:infinite;
+    animation-timing-function:ease-in-out;
+  }
+  .animChip[data-v="fade"] .animPreviewBox b{animation-name:prevFade;}
+  .animChip[data-v="pop"] .animPreviewBox b{animation-name:prevPop;}
+  .animChip[data-v="slide"] .animPreviewBox b{animation-name:prevSlide;}
+  .animChip[data-v="pulse"] .animPreviewBox b{animation-name:prevPulse;}
+  .animChip[data-v="wobble"] .animPreviewBox b{animation-name:prevWobble;}
+  .animChip[data-v="bounce"] .animPreviewBox b{animation-name:prevBounce;}
+  @keyframes prevFade{0%,100%{opacity:0;}45%,80%{opacity:1;}}
+  @keyframes prevPop{0%,100%{transform:scale(.2);opacity:0;}35%{transform:scale(1.18);opacity:1;}55%{transform:scale(.94);}70%{transform:scale(1);}}
+  @keyframes prevSlide{0%,100%{transform:translateY(140%);opacity:0;}40%,80%{transform:translateY(0);opacity:1;}}
+  @keyframes prevPulse{0%,100%{transform:scale(1);}50%{transform:scale(1.22);}}
+  @keyframes prevWobble{0%,100%{transform:rotate(0deg);}25%{transform:rotate(-9deg);}75%{transform:rotate(9deg);}}
+  @keyframes prevBounce{0%,60%,100%{transform:translateY(0);}30%{transform:translateY(-9px);}45%{transform:translateY(0);}}
+
+  /* --- те же keyframes, применяются к самому тексту на канвасе для наглядного
+     предпросмотра выбранной анимации прямо на стикере (не только в чипе) --- */
+  .txtInner.animPrev-fade{animation:prevFade 1.6s ease-in-out infinite;}
+  .txtInner.animPrev-pop{animation:prevPop 1.6s ease-in-out infinite;}
+  .txtInner.animPrev-slide{animation:prevSlide 1.6s ease-in-out infinite;}
+  .txtInner.animPrev-pulse{animation:prevPulse 1.6s ease-in-out infinite;}
+  .txtInner.animPrev-wobble{animation:prevWobble 1.6s ease-in-out infinite;}
+  .txtInner.animPrev-bounce{animation:prevBounce 1.6s ease-in-out infinite;}
+
+  /* --- быстрая мини-панель над выбранным текстом (как в CapCut): цвет,
+     размер, обводка и переход к полному редактору — без скролла в сайдбар --- */
+  .txtQuickBar{
+    position:absolute;left:50%;bottom:calc(100% + 12px);transform:translateX(-50%);
+    display:flex;align-items:center;gap:4px;background:#15161a;border:1px solid var(--line);
+    border-radius:12px;padding:5px;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:nowrap;
+    pointer-events:auto;
+  }
+  .txtQuickBar::after{
+    content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);
+    border:6px solid transparent;border-top-color:#15161a;
+  }
+  .txtQuickBar button{
+    width:30px;height:30px;border-radius:8px;background:transparent;border:none;
+    color:var(--text);cursor:pointer;display:flex;align-items:center;justify-content:center;
+    font-family:'Space Grotesk',sans-serif;font-size:13px;font-weight:700;transition:.15s;
+  }
+  .txtQuickBar button:hover{background:rgba(255,255,255,.08);}
+  .txtQuickBar button.qbAccent{color:#0b0d12;background:var(--accent-2);}
+  .txtQuickBar button.qbAccent:hover{background:var(--accent-2);opacity:.9;}
+  .txtQuickBar .qbSep{width:1px;height:20px;background:var(--line);margin:0 2px;flex:0 0 auto;}
+  .txtQuickBar input[type=color]{
+    width:26px;height:26px;padding:0;border:none;border-radius:7px;cursor:pointer;background:none;
+  }
+  .txtQuickBar .qbSize{font-size:11px;color:var(--muted);min-width:30px;text-align:center;}
+
+  /* --- прямое редактирование текста на канвасе (двойной тап/клик) --- */
+  .txtInner[contenteditable="true"]{
+    outline:none;cursor:text;border-style:solid;border-color:var(--accent-2);
+    box-shadow:0 0 0 3px rgba(198,255,61,.18);
+  }
+
+  /* --- визуальная сетка шрифтов с превью вместо обычного <select> --- */
+  .fontPicker{position:relative;}
+  .fontPickerToggle{
+    display:flex;align-items:center;justify-content:space-between;width:100%;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    border-radius:10px;padding:11px 12px;cursor:pointer;font-size:15px;transition:.15s;
+  }
+  .fontPickerToggle:hover{border-color:var(--accent);}
+  .fontPickerToggle .fpArrow{color:var(--muted);font-size:11px;transition:.15s;flex:0 0 auto;margin-left:8px;}
+  .fontPickerToggle.open .fpArrow{transform:rotate(180deg);}
+  .fontPickerGrid{
+    display:none;grid-template-columns:repeat(3,1fr);gap:8px;
+    margin-top:8px;max-height:260px;overflow-y:auto;padding-right:2px;
+  }
+  .fontPickerGrid.open{display:grid;}
+  .fontPickerItem{
+    background:var(--panel-2);border:1px solid var(--line);border-radius:10px;
+    padding:10px 6px 8px;cursor:pointer;text-align:center;transition:.15s;
+  }
+  .fontPickerItem:hover{border-color:var(--accent);}
+  .fontPickerItem.active{border-color:var(--accent-2);background:rgba(198,255,61,.1);}
+  .fontPickerItem .fpPreview{font-size:19px;line-height:1.15;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .fontPickerItem .fpName{font-size:9.5px;color:var(--muted);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'Inter',sans-serif;}
+  .fontPickerItem.latinOnly .fpName::after{content:" · EN";opacity:.6;}
+
+  .removeTextBtn{
+    margin-top:16px;width:100%;background:transparent;border:1px solid rgba(255,107,107,.35);
+    color:var(--danger);border-radius:8px;padding:10px;cursor:pointer;font-size:12.5px;
+    font-family:'Inter',sans-serif;transition:.15s;
+  }
+  .removeTextBtn:hover{background:rgba(255,107,107,.08);}
+
+  .field{margin-top:18px;}
+  .field label{
+    display:flex;justify-content:space-between;
+    font-size:12.5px;color:var(--muted);margin-bottom:7px;
+  }
+  .field label b{color:var(--text);font-weight:500;font-family:'JetBrains Mono',monospace;}
+  input[type=range]{width:100%;accent-color:var(--accent);}
+  select, input[type=number], input[type=text]{
+    width:100%;
+    background:var(--panel-2);
+    border:1px solid var(--line);
+    color:var(--text);
+    border-radius:8px;
+    padding:9px 10px;
+    font-family:'Inter',sans-serif;
+    font-size:13.5px;
+  }
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;}
+  .checkline{
+    display:flex;align-items:center;gap:9px;
+    margin-top:16px;font-size:13px;color:var(--muted);
+  }
+  .checkline input{accent-color:var(--accent-2);}
+
+  .miniBtn{
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    border-radius:8px;padding:9px 10px;font-family:'Inter',sans-serif;font-size:12.5px;
+    cursor:pointer;transition:.15s;white-space:nowrap;
+  }
+  .miniBtn:hover{border-color:var(--accent);}
+  .miniBtn:disabled{opacity:.4;cursor:not-allowed;}
+  .btnRow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;align-items:center;}
+  .miniStatus{font-size:11.5px;color:var(--muted);margin-top:6px;min-height:14px;white-space:pre-line;}
+
+  /* компактные иконки вместо длинных текстовых кнопок — экономят вертикальное
+     место, чтобы превью видео оставалось видимым при редактировании стикера */
+  .iconRow{align-items:center;}
+  .iconBtn{
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    border-radius:8px;width:36px;height:36px;flex:0 0 auto;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;transition:.15s;
+  }
+  .iconBtn:hover{border-color:var(--accent);color:var(--accent-2);}
+  .iconBtn:active{transform:scale(.94);}
+  .iconBtn:disabled{opacity:.35;cursor:not-allowed;}
+  .iconBtnLabel{font-size:11.5px;color:var(--muted);line-height:1.4;}
+
+  .startRow{display:flex;gap:8px;align-items:center;}
+  .startRow input[type=range]{flex:1;}
+  .startRow input[type=number]{
+    width:82px;flex:0 0 auto;text-align:center;
+    background:var(--panel-2);border:1px solid var(--line);color:var(--text);
+    border-radius:8px;padding:8px 6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;
+  }
+
+  .colorRow{display:flex;gap:12px;align-items:center;}
+  .colorRow label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:6px;}
+  input[type=color]{
+    width:44px;height:34px;border:1px solid var(--line);border-radius:6px;
+    background:var(--panel-2);padding:2px;cursor:pointer;
+  }
+
+  button.go{
+    margin-top:22px;
+    width:100%;
+    background:var(--panel-2);
+    color:var(--text);
+    border:1px solid var(--line);
+    border-radius:999px;
+    padding:11px 13px;
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:600;
+    font-size:13.5px;
+    cursor:pointer;
+    opacity:.88;
+    transition:.15s transform, .15s background, .15s border-color, .15s opacity;
+  }
+  button.go:hover{border-color:var(--accent);opacity:1;}
+  button.go:active{transform:scale(.98);}
+  button.go:disabled{background:var(--line);color:var(--muted);cursor:not-allowed;opacity:.55;}
+
+  .err{
+    margin-top:14px;font-size:13px;color:var(--danger);
+    background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.25);
+    border-radius:8px;padding:10px 12px;display:none;white-space:pre-wrap;
+  }
+
+  /* --- кнопка «Сделать стикер» всегда на виду: закреплена снизу экрана,
+     не зависит от активной вкладки настроек и от прокрутки страницы --- */
+  .goBar{
+    position:fixed;
+    left:0;right:0;bottom:0;
+    z-index:80;
+    display:flex;justify-content:center;
+    padding:10px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    pointer-events:none;
+  }
+  .goBarInner{
+    width:auto;max-width:260px;
+    pointer-events:auto;
+  }
+  .goBar button.go{ margin-top:0; box-shadow:0 4px 14px -6px rgba(0,0,0,.45); backdrop-filter:blur(6px); }
+  .goBar .err{ margin-top:10px; }
+
+  /* --- список выбранных видео-эффектов с ползунком интенсивности каждого --- */
+  .fxSelectedList{ display:flex; flex-direction:column; gap:10px; }
+  .fxSelectedRow{
+    display:flex; align-items:center; gap:10px;
+    background:var(--panel-2); border:1px solid var(--line);
+    border-radius:10px; padding:9px 12px;
+  }
+  .fxSelectedRow .fxName{
+    font-size:13px; font-weight:600; min-width:120px; flex:none;
+  }
+  .fxSelectedRow input[type=range]{ flex:1; min-width:0; }
+  .fxSelectedRow .fxIntVal{
+    font-family:'JetBrains Mono',monospace; font-size:11.5px; color:var(--muted);
+    min-width:30px; text-align:right; flex:none;
+  }
+  .fxSelectedRow .fxRemove{
+    flex:none; width:24px; height:24px; border-radius:50%;
+    background:transparent; border:1px solid var(--line); color:var(--muted);
+    cursor:pointer; font-size:14px; line-height:1; display:flex;
+    align-items:center; justify-content:center; transition:.15s;
+  }
+  .fxSelectedRow .fxRemove:hover{ background:var(--danger); border-color:var(--danger); color:#fff; }
+
+  /* sticker mount */
+  .mount{
+    display:flex;flex-direction:column;align-items:center;
+    position:sticky;top:24px;
+  }
+  .tile{
+    width:100%;
+    max-width:340px;
+    aspect-ratio:1/1;
+    border-radius:26px;
+    position:relative;
+    background-image:
+      linear-gradient(45deg,var(--chk-a) 25%,transparent 25%),
+      linear-gradient(-45deg,var(--chk-a) 25%,transparent 25%),
+      linear-gradient(45deg,transparent 75%,var(--chk-a) 75%),
+      linear-gradient(-45deg,transparent 75%,var(--chk-a) 75%);
+    background-size:24px 24px;
+    background-position:0 0,0 12px,12px -12px,-12px 0;
+    background-color:var(--chk-b);
+    border:1px solid var(--line);
+    box-shadow:0 20px 60px -20px rgba(91,140,255,.25);
+    overflow:hidden;
+    display:flex;align-items:center;justify-content:center;
+    transition:.25s transform;
+  }
+  .tile:hover{transform:translateY(-3px) rotate(-.4deg);}
+  .tile .placeholder{
+    color:var(--muted);
+    font-family:'JetBrains Mono',monospace;
+    font-size:12px;text-align:center;padding:20px;
+  }
+  .tile video, .tile img{
+    width:100%;height:100%;object-fit:contain;
+  }
+  .tile .dim{
+    position:absolute;bottom:10px;right:12px;
+    font-family:'JetBrains Mono',monospace;
+    font-size:10.5px;color:rgba(255,255,255,.55);
+    background:rgba(0,0,0,.35);
+    padding:2px 7px;border-radius:5px;
+  }
+
+  .stats{
+    display:grid;grid-template-columns:1fr 1fr;gap:8px;
+    width:100%;max-width:340px;margin-top:16px;
+  }
+  .stats div{
+    background:var(--panel);border:1px solid var(--line);
+    border-radius:9px;padding:9px 11px;
+  }
+  .stats div small{display:block;color:var(--muted);font-size:10.5px;margin-bottom:2px;}
+  .stats div b{font-family:'JetBrains Mono',monospace;font-size:13px;}
+  .stats .warn b{color:#ffb85c;}
+  .stats .ok b{color:var(--accent-2);}
+
+  a.dl{
+    margin-top:16px;
+    width:100%;max-width:340px;
+    display:block;text-align:center;
+    background:var(--accent-2);
+    color:#0b0d12;
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:700;font-size:14px;
+    padding:12px;border-radius:10px;
+    text-decoration:none;
+    display:none;
+  }
+
+  /* очередь задач — карточки параллельных конвертаций */
+  .jobsList{
+    width:100%;max-width:340px;
+    display:flex;flex-direction:column;gap:22px;
+  }
+  .jobCard{ width:100%; animation:jobIn .25s ease; }
+  @keyframes jobIn{ from{opacity:0;transform:translateY(-6px);} to{opacity:1;transform:none;} }
+  .jobCard .tile{ max-width:none; }
+  .jobCard .stats,
+  .jobCard a.dl{ max-width:none; }
+  .jobStagePlaceholder{
+    display:flex;flex-direction:column;align-items:center;gap:10px;
+    color:var(--muted);font-family:'JetBrains Mono',monospace;font-size:12px;
+    text-align:center;padding:20px;
+  }
+  .jobStagePlaceholder .spinner{
+    display:inline-block;position:static;
+    border-color:rgba(255,255,255,.18);border-top-color:var(--accent-2);
+  }
+  .jobCard .err{ margin-top:10px; }
+  .jobCard .tile.isError .placeholder{ color:var(--danger); }
+
+  .spinner{
+    display:none;
+    width:16px;height:16px;
+    border:2px solid rgba(11,13,18,.35);
+    border-top-color:#0b0d12;
+    border-radius:50%;
+    animation:spin .7s linear infinite;
+    margin-right:8px;
+  }
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .btn-inner{display:flex;align-items:center;justify-content:center;}
+
+  footer{
+    max-width:1080px;margin:60px auto 0;
+    color:var(--muted);font-size:12px;
+    border-top:1px solid var(--line);padding-top:18px;
+    font-family:'JetBrains Mono',monospace;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="eyebrow">mp4 → webm · локальный конвертер</div>
+  <h1>Собери видеостикер<br>из своего <span>клипа</span>.</h1>
+  <p class="lede">Загружаешь .mp4 — на выходе .webm с альфа-каналом: 512×512, до 3 секунд,
+  до 30 кадров/с, без звука. Всё считается локально через ffmpeg, файлы никуда не уходят.</p>
+
+  <div class="spec">
+    <span>Формат <b>WEBM / VP9</b></span>
+    <span>Альфа-канал <b>yuva420p</b></span>
+    <span>Размер <b>512×512</b></span>
+    <span>Длительность <b>≤ 3 сек</b></span>
+    <span>FPS <b>≤ 30</b></span>
+    <span>Звук <b>отсутствует</b></span>
+  </div>
+
+  <div class="stage">
+    <!-- Левая узкая панель вкладок, как в CapCut -->
+    <div class="railNav" id="railNav">
+      <button type="button" class="railBtn active" data-tab="source" title="Исходник">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        Исходник
+      </button>
+      <button type="button" class="railBtn" data-tab="text" title="Текст">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+        Текст
+      </button>
+      <button type="button" class="railBtn" data-tab="effects" title="Эффекты">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4z"/></svg>
+        Эффекты
+      </button>
+      <button type="button" class="railBtn" data-tab="bg" title="Фон и качество">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16l5-6 4 5 3-3 6 7"/><rect x="3" y="3" width="18" height="18" rx="2"/></svg>
+        Фон
+      </button>
+    </div>
+    <!-- LEFT: controls -->
+    <div class="left-col">
+    <!-- Превью видео вынесено ИЗ карточки "Исходник" и стало первым элементом
+         колонки настроек: это делает .left-col контейнером, относительно
+         которого работает sticky (десктоп) / fixed (мобильные) позиционирование
+         превью, а не только первую карточку — иначе после её окончания
+         (карточки "Текст"/"Эффект") превью пропадало из вида при скролле. -->
+    <div class="videoWrap" id="videoWrap">
+      <video class="src-preview" id="srcPreview" controls muted playsinline></video>
+      <canvas class="src-preview effectPixelCanvas" id="effectPixelCanvas" style="display:none;"></canvas>
+      <div class="effectOverlay" id="effectOverlay"></div>
+      <div class="cropBox" id="cropBox"><div class="handle" id="cropHandle"></div></div>
+      <div class="textMarker" id="textMarker">
+        <div class="txtQuickBar" id="txtQuickBar">
+          <button type="button" id="qbSizeDown" title="Меньше">–</button>
+          <span class="qbSize" id="qbSizeVal">48</span>
+          <button type="button" id="qbSizeUp" title="Больше">+</button>
+          <span class="qbSep"></span>
+          <label title="Цвет текста"><input type="color" id="qbColor" value="#ffffff"></label>
+          <span class="qbSep"></span>
+          <button type="button" class="qbAccent" id="qbEditBtn" title="Редактировать текст">Aa</button>
+        </div>
+        <div class="txtInner" id="txtInner"><span id="txtLabel">Aa</span><div class="txtHandleRotate" id="txtHandleRotate" title="Тяни по кругу: наклон">↻</div><div class="txtHandle" id="txtHandle" title="Тяни: размер"></div></div>
+        <button type="button" class="txtDelete" id="txtDelete" title="Удалить текст">×</button>
+      </div>
+    </div>
+    <div class="bgnote" id="effectPreviewNote" style="display:none;margin-bottom:16px;">Предпросмотр эффекта примерный (на глаз) — точный результат считает ffmpeg при генерации стикера.</div>
+
+    <div class="tabPanel active" data-tabpanel="source">
+    <div class="card">
+      <h2>Исходник <em>шаг 1</em></h2>
+
+      <div class="srctabs">
+        <button type="button" id="tabFile" class="active">Файл с диска</button>
+        <button type="button" id="tabUrl">Ссылка (YouTube/TikTok)</button>
+      </div>
+
+      <div class="srcpane active" id="paneFile">
+        <div class="drop" id="drop">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#5b8cff" stroke-width="1.6"><path d="M12 16V4M12 4l-4 4M12 4l4 4"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+          <div>Перетащи .mp4 сюда или нажми, чтобы выбрать файл</div>
+          <div class="fname" id="fname"></div>
+        </div>
+        <input type="file" id="fileInput" accept="video/mp4,video/*">
+      </div>
+
+      <div class="srcpane" id="paneUrl">
+        <div class="urlrow">
+          <input type="text" id="ytUrl" placeholder="Ссылка YouTube или TikTok — https://www.tiktok.com/@.../video/...">
+          <button type="button" id="ytFetchBtn">Скачать</button>
+        </div>
+        <div class="urlstatus" id="ytStatus"></div>
+        <div class="bgnote">Поддерживаются ссылки YouTube и TikTok (через yt-dlp). Если
+        свежая ссылка TikTok не скачивается — на сервере нужно обновить yt-dlp:
+        <code>pip install -U yt-dlp</code>.</div>
+      </div>
+
+
+      <div class="field">
+        <label>Начало фрагмента <b id="startVal">0.0 сек</b></label>
+        <div class="startRow">
+          <input type="range" id="startRange" min="0" max="0" step="0.1" value="0" disabled>
+          <input type="number" id="startSeconds" min="0" max="0" step="0.1" value="0" disabled title="Начало фрагмента, сек">
+        </div>
+        <div class="bgnote">Тяни белую полоску прогресса на видео выше, чтобы найти нужный
+        момент, затем нажми флажок — «начало» встанет ровно туда. Либо впиши секунды вручную.</div>
+      </div>
+
+      <div class="btnRow iconRow">
+        <button type="button" class="iconBtn" id="useCurrentBtn" disabled title="Начало = текущая позиция плеера">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v18"/><path d="M5 4h11l-3 4 3 4H5"/></svg>
+        </button>
+        <button type="button" class="iconBtn" id="autoMotionBtn" disabled title="Найти живой момент (движение + смена плана)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.6" fill="currentColor"/></svg>
+        </button>
+        <span class="iconBtnLabel" id="iconBtnLabel">Флажок — начало = текущий кадр · Мишень — авто-поиск живого момента</span>
+      </div>
+      <div class="miniStatus" id="autoMotionStatus"></div>
+
+      <div class="row2">
+        <div class="field">
+          <label>Вписать в 512×512</label>
+          <select id="fitMode">
+            <option value="contain">Целиком, поля прозрачные</option>
+            <option value="manual" selected>Обрезка 1:1 (двигай/тяни рамку на видео)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Частота кадров</label>
+          <select id="fps">
+            <option value="30">30 fps</option>
+            <option value="25">25 fps</option>
+            <option value="24">24 fps</option>
+            <option value="15">15 fps (легче файл)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field" id="cropField" style="display:none;">
+        <div class="btnRow iconRow">
+          <button type="button" class="iconBtn" id="autoFaceBtn" disabled title="Центрировать обрезку по лицу">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="4"/><path d="M4 20c0-4 3.5-6 8-6s8 2 8 6"/></svg>
+          </button>
+          <span class="iconBtnLabel">Центрировать обрезку по лицу</span>
+        </div>
+        <div class="miniStatus" id="autoFaceStatus"></div>
+        <div class="bgnote">Рамку можно двигать/тянуть прямо на видео выше, а потянув за жёлтую
+        точку в углу — менять размер. Именно эта область попадёт в стикер. По умолчанию рамка
+        растянута от края до края по короткой стороне.</div>
+      </div>
+
+      <label class="checkline">
+        <input type="checkbox" id="autoLoop" checked>
+        🔁 Бесшовный луп — конец ролика плавно склеивается с началом
+      </label>
+    </div>
+    </div>
+
+    <div class="tabPanel" data-tabpanel="bg">
+    <div class="card">
+      <h2>Фон и качество <em>шаг 4</em></h2>
+
+      <label class="checkline">
+        <input type="checkbox" id="fitTarget" checked>
+        Автоматически ужать качество, чтобы файл был ≤ 256 КБ (лимит Telegram)
+      </label>
+
+      <label class="checkline">
+        <input type="checkbox" id="removeBg">
+        Настоящее удаление фона (AI-сегментация, вырезает объект по всему кадру)
+      </label>
+
+      <div class="field" id="bgModelField" style="display:none;">
+        <label>Что вырезаем</label>
+        <select id="bgModel">
+          <option value="human">Человек в полный рост</option>
+          <option value="general">Предмет / животное / что угодно</option>
+        </select>
+        <div class="bgnote">Обрабатывается покадрово через нейросеть — займёт заметно
+        больше времени, чем обычная конвертация. Модель скачивается один раз при
+        первом запуске (нужен интернет).</div>
+      </div>
+    </div>
+    </div>
+
+    <div class="tabPanel" data-tabpanel="text">
+    <div class="card">
+      <h2>Текст на стикере <em>шаг 2</em></h2>
+
+      <button type="button" class="addTextBtn" id="addTextBtn">
+        <span class="aaIcon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5h13v2"/><path d="M10.5 5v14"/><path d="M7.5 19h6"/><path d="M15 15c0-1.5 1.3-2.5 3-2.5s3 .8 3 2v4.5"/><path d="M21 16.2c-.5.3-1.3.5-2 .5-1.1 0-2-.6-2-1.6s.9-1.6 2-1.6c.7 0 1.5.2 2 .5"/></svg>
+        </span>
+        <span id="addTextBtnLabel">Добавить текст</span>
+      </button>
+
+      <div id="textEditor" class="textEditor" style="display:none;">
+        <div class="field" style="margin-top:0;">
+          <label>Текст (до 120 символов)</label>
+          <input type="text" id="textValue" maxlength="120" placeholder="Например: ЛОВИ ВАЙБ">
+        </div>
+
+        <div class="ttabs">
+          <button type="button" class="ttab active" data-tab="font">Шрифт</button>
+          <button type="button" class="ttab" data-tab="style">Стиль</button>
+          <button type="button" class="ttab" data-tab="fx">Эффекты</button>
+          <button type="button" class="ttab" data-tab="anim">Анимации</button>
+        </div>
+
+        <div class="tpane active" data-pane="font">
+          <div class="field">
+            <label>Шрифт</label>
+            <!-- Настоящий select оставлен скрытым как источник истины для остального
+                 кода (fontKey.value читается по всему файлу) — сверху него визуальная
+                 сетка шрифтов с превью каждого начертания, как в CapCut. -->
+            <select id="fontKey" style="display:none;">
+              <optgroup label="Поддерживают русский и английский">
+                {% for key, (label, _, supports_cyr) in fonts.items() %}
+                {% if supports_cyr %}
+                <option value="{{ key }}" {% if key == default_font_key %}selected{% endif %}>{{ label }}</option>
+                {% endif %}
+                {% endfor %}
+              </optgroup>
+              <optgroup label="Только английский (латиница)">
+                {% for key, (label, _, supports_cyr) in fonts.items() %}
+                {% if not supports_cyr %}
+                <option value="{{ key }}">{{ label }}</option>
+                {% endif %}
+                {% endfor %}
+              </optgroup>
+            </select>
+            <div class="fontPicker">
+              <button type="button" class="fontPickerToggle" id="fontPickerToggle">
+                <span id="fontPickerToggleLabel">Выбери шрифт</span>
+                <span class="fpArrow">▾</span>
+              </button>
+              <div class="fontPickerGrid" id="fontPickerGrid">
+                {% for key, (label, _, supports_cyr) in fonts.items() %}
+                <div class="fontPickerItem {% if not supports_cyr %}latinOnly{% endif %} {% if key == default_font_key %}active{% endif %}" data-v="{{ key }}" data-label="{{ label }}">
+                  <div class="fpPreview" id="fpPreview-{{ key }}">Aa</div>
+                  <div class="fpName">{{ label }}</div>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          <div class="bgnote" id="fontLangNote" style="display:none;">
+            Этот шрифт не умеет рисовать кириллицу — русский текст отобразится «квадратиками».
+            Для русского текста выбери шрифт из группы «Поддерживают русский и английский».
+          </div>
+          <div class="field">
+            <label>Размер <b id="fontSizeVal">48px</b></label>
+            <input type="range" id="fontSize" min="16" max="140" value="48">
+          </div>
+          <div class="bgnote">Размер и наклон можно менять прямо на видео выше — тяни за
+          жёлтый кружок в углу текста.</div>
+        </div>
+
+        <div class="tpane" data-pane="style">
+          <div class="field" style="margin-top:0;">
+            <label>Начертание</label>
+            <div class="styleBtnRow">
+              <button type="button" class="styleToggle" id="boldBtn" title="Жирный"><b>Ж</b></button>
+              <button type="button" class="styleToggle" id="italicBtn" title="Курсив"><i>К</i></button>
+            </div>
+          </div>
+          <div class="field">
+            <label>Наклон <b id="rotationVal">0°</b></label>
+            <input type="range" id="rotation" min="-45" max="45" value="0" step="1">
+          </div>
+          <div class="field">
+            <div class="colorRow">
+              <label>Цвет текста<input type="color" id="textColor" value="#ffffff"></label>
+            </div>
+          </div>
+          <div class="field">
+            <label>Обводка <b id="strokeWidthVal">3px</b></label>
+            <input type="range" id="strokeWidth" min="0" max="14" value="3">
+          </div>
+          <div class="field">
+            <div class="colorRow">
+              <label>Цвет обводки<input type="color" id="strokeColor" value="#000000"></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="tpane" data-pane="fx">
+          <div class="field" style="margin-top:0;">
+            <label>Эффект оформления</label>
+            <div class="chipRow" id="fxChips">
+              {% for key, label in text_effects.items() %}
+              <button type="button" class="chip {% if key == 'none' %}active{% endif %}" data-v="{{ key }}">{{ label }}</button>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="field" id="fxTuneWrap" style="display:none;">
+            <label>Интенсивность <b id="fxIntensityVal">50</b></label>
+            <input type="range" id="fxIntensity" min="0" max="100" value="50">
+            <label style="margin-top:10px;">Размер эффекта <b id="fxSizeVal">50</b></label>
+            <input type="range" id="fxSize" min="0" max="100" value="50">
+            <div class="bgnote">Интенсивность — насколько плотным/ярким будет свечение, тень или
+            подложка. Размер — насколько далеко эффект растянут от самого текста (охват
+            растушёвки/тени/подложки).</div>
+          </div>
+        </div>
+
+        <div class="tpane" data-pane="anim">
+          <div class="field" style="margin-top:0;">
+            <label>Анимация</label>
+            <div class="chipRow" id="animChips">
+              {% for key, label in text_animations.items() %}
+              <button type="button" class="animChip {% if key == 'none' %}active{% endif %}" data-v="{{ key }}">
+                <span class="animPreviewBox">{% if key != 'none' %}<b>Aa</b>{% else %}<span style="font-size:11px;color:var(--muted);">—</span>{% endif %}</span>
+                <span>{{ label }}</span>
+              </button>
+              {% endfor %}
+            </div>
+            <div class="bgnote">Превью анимации крутится прямо в кнопке — а после выбора то же
+            движение включится и на самом тексте выше, на видео. Часть анимаций разовая
+            (в начале ролика), часть — непрерывная, чтобы быть заметной и в зацикленном стикере.</div>
+          </div>
+        </div>
+
+        <div class="bgnote">Позицию текста меняй перетаскиванием прямо на превью видео выше.</div>
+        <button type="button" class="removeTextBtn" id="removeTextBtn">Удалить текст со стикера</button>
+      </div>
+    </div>
+    </div>
+
+    <div class="tabPanel" data-tabpanel="effects">
+    <div class="card">
+      <h2>Эффект <em>шаг 3</em></h2>
+      <div class="bgnote" style="margin-top:0;">Можно выбрать сразу несколько эффектов — тапни по нужным чипам,
+      они применяются один поверх другого. У каждого выбранного эффекта своя интенсивность (ползунок ниже списка).</div>
+
+      <div class="field" style="margin-top:14px;">
+        <label>Фильтры в духе CapCut</label>
+        {% for group_name, group_keys in effect_groups %}
+        <div class="fxGroupLabel">{{ group_name }}</div>
+        <div class="chipRow" data-effect-group="{{ loop.index0 }}">
+          {% for key in group_keys %}
+          {% if key != 'none' %}
+          <button type="button" class="chip effectChip" data-v="{{ key }}">{{ effect_labels.get(key, key) }}</button>
+          {% endif %}
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+
+      <div class="field" id="fxSelectedWrap" style="display:none;">
+        <label>Выбранные эффекты и их интенсивность</label>
+        <div class="fxSelectedList" id="fxSelectedList"></div>
+      </div>
+    </div>
+    </div>
+    </div>
+
+    <!-- RIGHT: sticker mount -->
+    <div class="mount">
+      <div class="tile" id="jobsEmpty">
+        <div class="placeholder">здесь появится<br>превью стикера<br>512 × 512</div>
+        <div class="dim">512×512</div>
+      </div>
+      <div class="jobsList" id="jobsList"></div>
+    </div>
+  </div>
+
+  <!-- Кнопка «Сделать стикер» вынесена сюда из вкладки «Эффекты» и закреплена
+       снизу экрана (position:fixed) — она всегда видна независимо от того,
+       какая вкладка настроек открыта и насколько прокручена страница. -->
+  <div class="goBar" id="goBar">
+    <div class="goBarInner">
+      <button class="go" id="goBtn" disabled>
+        <span class="btn-inner"><span class="spinner" id="spin"></span><span id="goLabel">Сделать стикер</span></span>
+      </button>
+      <div class="err" id="err"></div>
+    </div>
+  </div>
+
+  <footer>ffmpeg -c:v libvpx-vp9 -pix_fmt yuva420p -an · выполняется на твоей машине</footer>
+</div>
+
+<script>
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('fileInput');
+const fname = document.getElementById('fname');
+const videoWrap = document.getElementById('videoWrap');
+const srcPreview = document.getElementById('srcPreview');
+const effectOverlay = document.getElementById('effectOverlay');
+const effectPixelCanvas = document.getElementById('effectPixelCanvas');
+const effectPreviewNote = document.getElementById('effectPreviewNote');
+const fxSelectedWrap = document.getElementById('fxSelectedWrap');
+const fxSelectedList = document.getElementById('fxSelectedList');
+// Выбранные видео-эффекты: Map(key -> intensity 0-100), порядок вставки =
+// порядок применения в цепочке фильтров на сервере.
+const selectedEffects = new Map();
+const DEFAULT_EFFECT_INTENSITY = 65;
+const startRange = document.getElementById('startRange');
+const startSeconds = document.getElementById('startSeconds');
+const useCurrentBtn = document.getElementById('useCurrentBtn');
+const startVal = document.getElementById('startVal');
+const goBtn = document.getElementById('goBtn');
+const goLabel = document.getElementById('goLabel');
+const spin = document.getElementById('spin');
+const errBox = document.getElementById('err');
+const jobsEmpty = document.getElementById('jobsEmpty');
+const jobsList = document.getElementById('jobsList');
+
+const tabFile = document.getElementById('tabFile');
+const tabUrl = document.getElementById('tabUrl');
+const paneFile = document.getElementById('paneFile');
+const paneUrl = document.getElementById('paneUrl');
+const ytUrl = document.getElementById('ytUrl');
+const ytFetchBtn = document.getElementById('ytFetchBtn');
+const ytStatus = document.getElementById('ytStatus');
+
+const removeBg = document.getElementById('removeBg');
+const bgModelField = document.getElementById('bgModelField');
+const fitMode = document.getElementById('fitMode');
+const cropField = document.getElementById('cropField');
+const autoMotionBtn = document.getElementById('autoMotionBtn');
+const autoMotionStatus = document.getElementById('autoMotionStatus');
+const autoFaceBtn = document.getElementById('autoFaceBtn');
+const autoFaceStatus = document.getElementById('autoFaceStatus');
+const autoLoop = document.getElementById('autoLoop');
+
+const cropBox = document.getElementById('cropBox');
+const cropHandle = document.getElementById('cropHandle');
+const textMarker = document.getElementById('textMarker');
+const txtInner = document.getElementById('txtInner');
+const txtHandle = document.getElementById('txtHandle');
+const txtHandleRotate = document.getElementById('txtHandleRotate');
+const txtDelete = document.getElementById('txtDelete');
+const txtQuickBar = document.getElementById('txtQuickBar');
+const qbSizeDown = document.getElementById('qbSizeDown');
+const qbSizeUp = document.getElementById('qbSizeUp');
+const qbSizeVal = document.getElementById('qbSizeVal');
+const qbColor = document.getElementById('qbColor');
+const qbEditBtn = document.getElementById('qbEditBtn');
+
+const addTextBtn = document.getElementById('addTextBtn');
+const addTextBtnLabel = document.getElementById('addTextBtnLabel');
+const textEditor = document.getElementById('textEditor');
+const removeTextBtn = document.getElementById('removeTextBtn');
+const textValue = document.getElementById('textValue');
+const fontKey = document.getElementById('fontKey');
+const fontSize = document.getElementById('fontSize');
+const fontSizeVal = document.getElementById('fontSizeVal');
+const rotation = document.getElementById('rotation');
+const rotationVal = document.getElementById('rotationVal');
+const strokeWidth = document.getElementById('strokeWidth');
+const strokeWidthVal = document.getElementById('strokeWidthVal');
+const textColor = document.getElementById('textColor');
+const strokeColor = document.getElementById('strokeColor');
+const boldBtn = document.getElementById('boldBtn');
+const italicBtn = document.getElementById('italicBtn');
+const fxChips = document.getElementById('fxChips');
+const fxTuneWrap = document.getElementById('fxTuneWrap');
+const fxIntensity = document.getElementById('fxIntensity');
+const fxIntensityVal = document.getElementById('fxIntensityVal');
+const fxSize = document.getElementById('fxSize');
+const fxSizeVal = document.getElementById('fxSizeVal');
+const animChips = document.getElementById('animChips');
+
+let textActive = false;   // есть ли текстовый слой на стикере
+let textBold = false;
+let textItalic = false;
+let textFx = 'none';
+let textAnim = 'none';
+
+const FONT_CSS = {
+  marck: "'StkMarck',cursive",
+  caveat: "'StkCaveat',cursive",
+  badscript: "'StkBadScript',cursive",
+  neucha: "'StkNeucha',cursive",
+  montserrat: "'StkMontserrat',sans-serif",
+  rubik: "'StkRubik',sans-serif",
+  oswald: "'StkOswald',sans-serif",
+  comfortaa: "'StkComfortaa',sans-serif",
+  unbounded: "'StkUnbounded',sans-serif",
+  golos: "'StkGolos',sans-serif",
+  istok: "'StkIstok',sans-serif",
+  playfair: "'StkPlayfair',serif",
+  yeseva: "'StkYeseva',serif",
+  amatic: "'StkAmatic',cursive",
+  ruslan: "'StkRuslan',cursive",
+  stalinist: "'StkStalinist',sans-serif",
+  pacifico: "'StkPacifico',cursive",
+  lobster: "'StkLobster',cursive",
+  anton: "'StkAnton',sans-serif",
+  bangers: "'StkBangers',cursive",
+  redhat: "'StkRedHat',sans-serif",
+  bungee: "'StkBungee',cursive",
+};
+// Шрифты, не умеющие рисовать кириллицу (должно совпадать с флагом supports_cyr
+// в FONTS на стороне app.py) — используется, чтобы предупредить пользователя,
+// если он вводит русский текст с одним из этих шрифтов.
+const LATIN_ONLY_FONTS = new Set([
+  {% for key, (label, _, supports_cyr) in fonts.items() %}{% if not supports_cyr %}"{{ key }}",{% endif %}{% endfor %}
+]);
+// Шрифт по умолчанию — от руки (должен совпадать с DEFAULT_FONT_KEY в app.py)
+const DEFAULT_FONT_KEY = 'marck';
+
+/* ---------- визуальная сетка шрифтов (превью вместо <select>) ---------- */
+const fontPickerToggle = document.getElementById('fontPickerToggle');
+const fontPickerToggleLabel = document.getElementById('fontPickerToggleLabel');
+const fontPickerGrid = document.getElementById('fontPickerGrid');
+
+document.querySelectorAll('.fontPickerItem').forEach(item => {
+  const key = item.dataset.v;
+  const preview = item.querySelector('.fpPreview');
+  if (preview && FONT_CSS[key]) preview.style.fontFamily = FONT_CSS[key];
+});
+
+function selectFontKey(key, opts){
+  fontKey.value = key;
+  document.querySelectorAll('.fontPickerItem').forEach(it => it.classList.toggle('active', it.dataset.v === key));
+  const activeItem = document.querySelector(`.fontPickerItem[data-v="${key}"]`);
+  fontPickerToggleLabel.textContent = activeItem ? activeItem.dataset.label : key;
+  if (activeItem && FONT_CSS[key]) fontPickerToggleLabel.style.fontFamily = FONT_CSS[key];
+  if (!opts || !opts.skipStyleSync) {
+    updateFontLangNote();
+    updateTextMarkerStyle();
+  }
+  if (!opts || !opts.silent) fontPickerGrid.classList.remove('open');
+  fontPickerToggle.classList.remove('open');
+}
+// На старте страницы updateTextMarkerStyle/updateFontLangNote ещё не объявлены
+// (идут ниже по файлу) — синхронизируем только подпись кнопки и активную плитку,
+// а полный пересчёт стиля произойдёт позже через initTextMarker().
+selectFontKey(fontKey.value, { silent: true, skipStyleSync: true });
+
+fontPickerToggle.addEventListener('click', () => {
+  const willOpen = !fontPickerGrid.classList.contains('open');
+  fontPickerGrid.classList.toggle('open', willOpen);
+  fontPickerToggle.classList.toggle('open', willOpen);
+});
+fontPickerGrid.addEventListener('click', e => {
+  const item = e.target.closest('.fontPickerItem');
+  if (!item) return;
+  selectFontKey(item.dataset.v);
+});
+document.addEventListener('click', e => {
+  if (!e.target.closest('.fontPicker')) {
+    fontPickerGrid.classList.remove('open');
+    fontPickerToggle.classList.remove('open');
+  }
+});
+
+// Предзагружаем все шрифты сразу при открытии страницы (Font Loading API),
+// чтобы к моменту, когда пользователь начнёт печатать текст, шрифт уже был
+// в кэше браузера — иначе первая отрисовка превью могла бы на мгновение
+// использовать системный шрифт вместо нужного (несовпадение с результатом).
+if (window.FontFace && document.fonts) {
+  Object.values(FONT_CSS).forEach(css => {
+    const family = css.split(',')[0].replace(/['"]/g, '');
+    document.fonts.load(`16px ${family}`, 'Ёё').catch(() => {});
+  });
+}
+
+let currentFile = null;       // File — если источник "файл с диска"
+let currentSourceJobId = null; // string — если источник "ссылка YouTube"
+
+let manualCrop = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 }; // доли от размера видео, обновляется в initCropBox()
+let textPos = { x: 0.5, y: 0.85 };
+let textRotation = 0; // градусы, -45..45
+
+function resetSourceState(){
+  currentFile = null;
+  currentSourceJobId = null;
+  goBtn.disabled = true;
+  videoWrap.style.display = 'none';
+  document.body.classList.remove('hasVideo');
+  startRange.value = 0;
+  startRange.max = 0;
+  startRange.disabled = true;
+  startSeconds.value = 0;
+  startSeconds.max = 0;
+  startSeconds.disabled = true;
+  startVal.textContent = '0.0 сек';
+  autoMotionBtn.disabled = true;
+  autoFaceBtn.disabled = true;
+  useCurrentBtn.disabled = true;
+  autoMotionStatus.textContent = '';
+  autoFaceStatus.textContent = '';
+}
+
+tabFile.addEventListener('click', () => {
+  tabFile.classList.add('active'); tabUrl.classList.remove('active');
+  paneFile.classList.add('active'); paneUrl.classList.remove('active');
+  resetSourceState();
+});
+tabUrl.addEventListener('click', () => {
+  tabUrl.classList.add('active'); tabFile.classList.remove('active');
+  paneUrl.classList.add('active'); paneFile.classList.remove('active');
+  resetSourceState();
+});
+
+removeBg.addEventListener('change', () => {
+  bgModelField.style.display = removeBg.checked ? 'block' : 'none';
+});
+
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+drop.addEventListener('drop', e => {
+  e.preventDefault(); drop.classList.remove('drag');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) handleFile(e.target.files[0]);
+});
+
+function handleFile(file){
+  currentFile = file;
+  currentSourceJobId = null;
+  fname.textContent = file.name;
+  const url = URL.createObjectURL(file);
+  loadPreview(url);
+  errBox.style.display = 'none';
+}
+
+function loadPreview(url){
+  srcPreview.src = url;
+  videoWrap.style.display = 'block';
+  document.body.classList.add('hasVideo');
+  syncMobilePreviewOffset();
+  srcPreview.onloadedmetadata = () => {
+    const dur = srcPreview.duration || 0;
+    const maxStart = Math.max(0, dur - 0.1);
+    startRange.max = maxStart.toFixed(1);
+    startRange.value = 0;
+    startRange.disabled = dur <= 3.05;
+    startSeconds.max = maxStart.toFixed(1);
+    startSeconds.min = 0;
+    startSeconds.value = 0;
+    startSeconds.disabled = dur <= 3.05;
+    startVal.textContent = '0.0 сек из ' + dur.toFixed(1) + ' сек';
+    goBtn.disabled = false;
+    autoMotionBtn.disabled = false;
+    autoFaceBtn.disabled = false;
+    useCurrentBtn.disabled = false;
+    initCropBox();
+    initTextMarker();
+    // высота превью теперь известна точно (зависит от соотношения сторон
+    // исходного видео) — пересчитываем резерв места под закреплённую плашку
+    syncMobilePreviewOffset();
+  };
+}
+
+// Считает фактическую высоту превью и прокидывает её в CSS-переменную --mp-h,
+// чтобы контент под закреплённой (position:fixed) плашкой превью на мобильных
+// не оказывался под ней. До того как известны реальные размеры видео,
+// используется запасное значение из CSS (var(--mp-h, 200px)).
+function syncMobilePreviewOffset(){
+  if (videoWrap.style.display === 'none') return;
+  if (!window.matchMedia('(max-width:820px)').matches) return;
+  document.documentElement.style.setProperty('--mp-h', videoWrap.offsetHeight + 'px');
+}
+
+function setStart(v){
+  const max = parseFloat(startRange.max) || 0;
+  if (isNaN(v)) v = 0;
+  // Ограничиваем минимальным (0.0) / максимальным (длительность − 0.1 сек)
+  // значением и округляем до 1 знака после запятой.
+  v = Math.max(0, Math.min(max, v));
+  v = Math.round(v * 10) / 10;
+  startRange.value = v;
+  startSeconds.value = v.toFixed(1);
+  startVal.textContent = v.toFixed(1) + ' сек из ' + (max+0.1).toFixed(1) + ' сек';
+  srcPreview.currentTime = v;
+}
+
+// Обновляем слайдер/поле от текущей позиции плеера, НЕ трогая сам плеер
+// (иначе перезапустим seek и получим дрожание при перетаскивании).
+function syncStartFromPlayer(){
+  const max = parseFloat(startRange.max) || 0;
+  let v = Math.max(0, Math.min(max, srcPreview.currentTime || 0));
+  v = Math.round(v * 10) / 10;
+  startRange.value = v;
+  startSeconds.value = v.toFixed(1);
+  startVal.textContent = v.toFixed(1) + ' сек из ' + (max+0.1).toFixed(1) + ' сек';
+}
+
+// белая полоска = ползунок диапазона (дублирует прогресс-бар видео) — тянешь,
+// видео сразу перематывается на эту позицию
+startRange.addEventListener('input', () => setStart(parseFloat(startRange.value)));
+
+// Точный ввод в секундах — альтернативный способ указать начало фрагмента.
+// Намеренно слушаем 'change' (срабатывает по Enter/потере фокуса/стрелочкам
+// spinner'а), а не 'input' на каждое нажатие клавиши: иначе промежуточное
+// значение (например, при наборе "12" видеоплеер уже перемотался бы и
+// перезаписал поле после ввода одной лишь "1") будет мешать набору.
+startSeconds.addEventListener('change', () => {
+  const v = parseFloat(startSeconds.value);
+  setStart(isNaN(v) ? 0 : v);
+});
+
+// Прямое управление по видео: клик/перетаскивание нативного прогресс-бара
+// видеоплеера (белая полоска воспроизведения) должно мгновенно отражаться на
+// слайдере startRange и в поле startSeconds. 'seeking' срабатывает
+// многократно прямо во время перетаскивания ползунка (в т.ч. на паузе),
+// 'seeked' — когда перемотка завершена.
+srcPreview.addEventListener('seeking', syncStartFromPlayer);
+srcPreview.addEventListener('seeked', syncStartFromPlayer);
+
+// «Начало = текущая позиция плеера»: пользователь тянет саму белую полоску
+// нативного видеоплеера (controls) до нужного кадра, жмёт на флажок — и это
+// становится стартом фрагмента.
+useCurrentBtn.addEventListener('click', () => setStart(srcPreview.currentTime || 0));
+
+ytFetchBtn.addEventListener('click', async () => {
+  const url = ytUrl.value.trim();
+  if (!url) return;
+  ytStatus.className = 'urlstatus';
+  ytStatus.textContent = 'Скачиваю ролик через yt-dlp…';
+  ytFetchBtn.disabled = true;
+  goBtn.disabled = true;
+
+  try {
+    const res = await fetch('/fetch_link', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ url })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      throw new Error(data.error + (data.detail ? ('\n' + data.detail) : ''));
+    }
+    currentFile = null;
+    currentSourceJobId = data.job_id;
+    ytStatus.className = 'urlstatus ok';
+    ytStatus.textContent = 'Готово: ' + data.duration.toFixed(1) + ' сек исходника загружено.';
+    loadPreview(data.preview_url);
+  } catch (e) {
+    ytStatus.className = 'urlstatus err';
+    ytStatus.textContent = 'Не получилось: ' + e.message;
+  } finally {
+    ytFetchBtn.disabled = false;
+  }
+});
+
+/* ---------- источник для служебных запросов (авто-момент / лицо) ---------- */
+function buildSourceFormData(){
+  const fd = new FormData();
+  if (currentSourceJobId) fd.append('source_job_id', currentSourceJobId);
+  else if (currentFile) fd.append('video', currentFile);
+  return fd;
+}
+
+autoMotionBtn.addEventListener('click', async () => {
+  if (!currentFile && !currentSourceJobId) return;
+  autoMotionBtn.disabled = true;
+  autoMotionStatus.textContent = 'Анализирую движение в кадре…';
+  try {
+    const fd = buildSourceFormData();
+    const res = await fetch('/auto_crop_start', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error((data.error || 'ошибка') + (data.detail ? ('\n' + data.detail) : ''));
+    setStart(data.start);
+    autoMotionStatus.textContent = data.cut_detected
+      ? '✓ Отмотал ровно на смену кадра — старт ' + data.start.toFixed(1) + ' сек'
+      : '✓ Найден живой момент: старт ' + data.start.toFixed(1) + ' сек';
+  } catch (e) {
+    autoMotionStatus.textContent = 'Не получилось: ' + e.message;
+  } finally {
+    autoMotionBtn.disabled = false;
+  }
+});
+
+autoFaceBtn.addEventListener('click', async () => {
+  if (!currentFile && !currentSourceJobId) return;
+  autoFaceBtn.disabled = true;
+  autoFaceStatus.textContent = 'Ищу лицо рядом с текущим стартом…';
+  try {
+    const fd = buildSourceFormData();
+    fd.append('start', startRange.value || 0);
+    const res = await fetch('/auto_face_anchor', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error((data.error || 'ошибка') + (data.detail ? ('\n' + data.detail) : ''));
+    // Центрируем рамку обрезки на найденной точке лица, сохраняя текущий размер рамки.
+    manualCrop.x = Math.max(0, Math.min(1 - manualCrop.w, data.anchor_x - manualCrop.w / 2));
+    manualCrop.y = Math.max(0, Math.min(1 - manualCrop.h, data.anchor_y - manualCrop.h / 2));
+    renderCropBox();
+    renderTextMarker();
+    if (textActive) updateTextMarkerStyle();
+    autoFaceStatus.textContent = data.face_found
+      ? '✓ Лицо найдено, обрезка отцентрирована'
+      : 'Лицо не найдено — оставил как было';
+  } catch (e) {
+    autoFaceStatus.textContent = 'Не получилось: ' + e.message + ' ';
+    // Если проблема в отсутствующем/сломанном OpenCV — добавляем ссылку на
+    // инструкцию по установке пакета, чтобы не оставлять интерфейс "висящим"
+    // без объяснения, что делать дальше.
+    if (/opencv/i.test(e.message)) {
+      const link = document.createElement('a');
+      link.href = 'https://github.com/opencv/opencv-python#installation-and-usage';
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Инструкция по установке пакета';
+      autoFaceStatus.appendChild(link);
+    }
+  } finally {
+    autoFaceBtn.disabled = false;
+  }
+});
+
+/* ---------- режим вписывания: contain / cover / manual ---------- */
+fitMode.addEventListener('change', () => {
+  updateFitModeUI();
+  renderTextMarker();
+  if (textActive) updateTextMarkerStyle();
+});
+function updateFitModeUI(){
+  const m = fitMode.value;
+  cropField.style.display = (m === 'manual') ? 'block' : 'none';
+  const hasVideo = videoWrap.style.display !== 'none';
+  cropBox.style.display = (m === 'manual') && hasVideo ? 'block' : 'none';
+  renderCropBox();
+}
+updateFitModeUI();
+
+/* ---------- сопоставление превью <-> итогового квадрата 512x512 ----------
+   Для текста важно не абсолютное положение на видео, а положение внутри
+   того квадрата, который реально попадёт в стикер. Раньше размер и
+   позиция метки считались от полной ширины видео (srcPreview.clientWidth),
+   из-за чего в режиме ручной обрезки (рамка меньше кадра) текст в превью
+   выглядел крупнее, чем в реальном результате. */
+function getOutputRectPx(){
+  const w = srcPreview.clientWidth, h = srcPreview.clientHeight;
+  if (fitMode.value === 'manual') {
+    return cropBoxPxFromFrac();
+  }
+  // contain: видео целиком вписывается в квадрат 512x512 с прозрачными полями
+  const size = Math.max(w, h);
+  return { left: (w - size) / 2, top: (h - size) / 2, size };
+}
+
+/* ---------- ручная рамка обрезки 1:1 на видео (drag + resize) ---------- */
+function cropBoxPxFromFrac(){
+  const w = srcPreview.clientWidth, h = srcPreview.clientHeight;
+  return {
+    left: manualCrop.x * w, top: manualCrop.y * h,
+    size: manualCrop.w * w, // ширина в px == высота в px (квадрат в display-пикселях)
+  };
+}
+function renderCropBox(){
+  const {left, top, size} = getOutputRectPx();
+  cropBox.style.left = left + 'px';
+  cropBox.style.top = top + 'px';
+  cropBox.style.width = size + 'px';
+  cropBox.style.height = size + 'px';
+}
+function initCropBox(){
+  const w = srcPreview.clientWidth, h = srcPreview.clientHeight;
+  const size = Math.min(w, h); // от края до края по короткой стороне
+  manualCrop.w = size / w;
+  manualCrop.h = size / h;
+  manualCrop.x = (w - size) / 2 / w;
+  manualCrop.y = (h - size) / 2 / h;
+  renderCropBox();
+  updateFitModeUI();
+}
+
+let dragState = null;
+cropBox.addEventListener('pointerdown', e => {
+  if (e.target === cropHandle) return;
+  e.preventDefault();
+  cropBox.setPointerCapture(e.pointerId);
+  dragState = { mode:'move', startX:e.clientX, startY:e.clientY, orig:{...manualCrop} };
+});
+cropHandle.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation();
+  cropHandle.setPointerCapture(e.pointerId);
+  dragState = { mode:'resize', startX:e.clientX, startY:e.clientY, orig:{...manualCrop} };
+});
+videoWrap.addEventListener('pointermove', e => {
+  if (!dragState) return;
+  const w = srcPreview.clientWidth, h = srcPreview.clientHeight;
+  const dx = (e.clientX - dragState.startX) / w;
+  const dy = (e.clientY - dragState.startY) / h;
+  if (dragState.mode === 'move') {
+    manualCrop.x = Math.max(0, Math.min(1 - manualCrop.w, dragState.orig.x + dx));
+    manualCrop.y = Math.max(0, Math.min(1 - manualCrop.h, dragState.orig.y + dy));
+  } else {
+    const deltaPx = Math.max(e.clientX - dragState.startX, e.clientY - dragState.startY);
+    let newSizePx = Math.max(30, (dragState.orig.w * w) + deltaPx);
+    newSizePx = Math.min(newSizePx, w - dragState.orig.x*w, h - dragState.orig.y*h);
+    manualCrop.w = newSizePx / w;
+    manualCrop.h = newSizePx / h;
+  }
+  renderCropBox();
+  renderTextMarker();
+  if (textActive) updateTextMarkerStyle();
+});
+function endDrag(e){ dragState = null; }
+videoWrap.addEventListener('pointerup', endDrag);
+videoWrap.addEventListener('pointercancel', endDrag);
+window.addEventListener('resize', () => { if (videoWrap.style.display !== 'none') { renderCropBox(); renderTextMarker(); syncMobilePreviewOffset(); } });
+
+/* ---------- текстовая метка на видео (перемещение + размер/наклон) ---------- */
+const txtLabel = document.getElementById('txtLabel');
+
+function hexToRgb(hex){
+  hex = (hex || '#ffffff').replace('#', '');
+  if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+  const n = parseInt(hex, 16);
+  if (isNaN(n)) return '255,255,255';
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255].join(',');
+}
+function renderTextMarker(){
+  const rect = getOutputRectPx();
+  textMarker.style.left = (rect.left + textPos.x * rect.size) + 'px';
+  textMarker.style.top = (rect.top + textPos.y * rect.size) + 'px';
+}
+function initTextMarker(){ renderTextMarker(); }
+
+function updateTextMarkerStyle(){
+  const rect = getOutputRectPx();
+  const scale = rect.size / 512;
+  // Пока пользователь печатает прямо на канвасе (contenteditable активен),
+  // не трогаем textContent — иначе перезапись содержимого сбрасывает каретку.
+  if (document.activeElement !== txtInner) {
+    txtLabel.textContent = textValue.value.trim() || 'Aa';
+  }
+  txtInner.style.fontFamily = FONT_CSS[fontKey.value] || 'sans-serif';
+  txtInner.style.fontSize = Math.max(10, fontSize.value * scale) + 'px';
+  txtInner.style.color = textColor.value;
+  txtInner.style.fontWeight = textBold ? '700' : '400';
+  txtInner.style.fontStyle = textItalic ? 'italic' : 'normal';
+  txtInner.style.webkitTextStroke = strokeWidth.value > 0
+    ? (Math.max(1, strokeWidth.value/3)) + 'px ' + strokeColor.value : '';
+  txtInner.style.transform = `rotate(${textRotation}deg)`;
+
+  // грубое превью эффектов оформления (точный рендер делает PIL на сервере)
+  txtInner.style.background = 'transparent';
+  txtInner.style.borderRadius = '4px';
+  const fxIntF = (fxIntensity.value || 50) / 50;
+  const fxSizeF = (fxSize.value || 50) / 50;
+  if (textFx === 'plate') {
+    txtInner.style.background = `rgba(0,0,0,${Math.max(0, Math.min(1, 0.55 * fxIntF)).toFixed(2)})`;
+    txtInner.style.borderRadius = (14 * fxSizeF) + 'px';
+    txtInner.style.textShadow = 'none';
+  } else if (textFx === 'glow') {
+    const a = Math.max(0, Math.min(1, fxIntF));
+    const r1 = Math.max(0, 10 * fxSizeF);
+    const r2 = Math.max(0, 18 * fxSizeF);
+    txtInner.style.textShadow = `0 0 ${r1}px rgba(${hexToRgb(textColor.value)},${a}), 0 0 ${r2}px rgba(${hexToRgb(textColor.value)},${a})`;
+  } else if (textFx === 'shadow') {
+    const a = Math.max(0, Math.min(1, 0.75 * fxIntF));
+    const dx = (3 * fxSizeF).toFixed(1);
+    const dy = (4 * fxSizeF).toFixed(1);
+    const blur = (6 * fxSizeF).toFixed(1);
+    txtInner.style.textShadow = `${dx}px ${dy}px ${blur}px rgba(0,0,0,${a})`;
+  } else {
+    txtInner.style.textShadow = '0 0 3px rgba(0,0,0,.8)';
+  }
+
+  // живое превью выбранной анимации прямо на тексте на видео (не только
+  // в чипе) — крутится в цикле, пока анимация выбрана и текст активен
+  ['fade','pop','slide','pulse','wobble','bounce'].forEach(k => txtInner.classList.remove('animPrev-' + k));
+  if (textActive && textAnim !== 'none') txtInner.classList.add('animPrev-' + textAnim);
+
+  // синхронизация мини-панели над текстом
+  qbSizeVal.textContent = fontSize.value;
+  if (qbColor.value.toLowerCase() !== textColor.value.toLowerCase()) qbColor.value = textColor.value;
+
+  textMarker.style.display = textActive ? 'block' : 'none';
+  renderTextMarker();
+}
+
+/* --- перетаскивание (позиция) --- */
+let textDrag = null;
+textMarker.addEventListener('pointerdown', e => {
+  if (e.target === txtHandle || e.target === txtHandleRotate || e.target === txtDelete) return;
+  e.preventDefault(); e.stopPropagation();
+  textMarker.setPointerCapture(e.pointerId);
+  textDrag = { startX:e.clientX, startY:e.clientY, orig:{...textPos} };
+});
+textMarker.addEventListener('pointermove', e => {
+  if (!textDrag) return;
+  const rect = getOutputRectPx();
+  const dx = (e.clientX - textDrag.startX) / rect.size;
+  const dy = (e.clientY - textDrag.startY) / rect.size;
+  textPos.x = Math.max(0, Math.min(1, textDrag.orig.x + dx));
+  textPos.y = Math.max(0, Math.min(1, textDrag.orig.y + dy));
+  renderTextMarker();
+});
+textMarker.addEventListener('pointerup', () => { textDrag = null; });
+textMarker.addEventListener('pointercancel', () => { textDrag = null; });
+
+/* --- правая нижняя ручка: ТОЛЬКО размер шрифта (как в CapCut/InShot) ---
+   тянешь дальше от центра — крупнее, ближе — мельче; угол наклона не трогаем */
+let sizeDrag = null;
+txtHandle.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation();
+  txtHandle.setPointerCapture(e.pointerId);
+  const rect = textMarker.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const dist0 = Math.max(1, Math.hypot(e.clientX - cx, e.clientY - cy));
+  sizeDrag = { cx, cy, dist0, fontSize0: parseFloat(fontSize.value) };
+});
+txtHandle.addEventListener('pointermove', e => {
+  if (!sizeDrag) return;
+  const dist = Math.max(1, Math.hypot(e.clientX - sizeDrag.cx, e.clientY - sizeDrag.cy));
+  const scaleRatio = dist / sizeDrag.dist0;
+  let newSize = Math.round(sizeDrag.fontSize0 * scaleRatio);
+  newSize = Math.max(16, Math.min(140, newSize));
+  fontSize.value = newSize;
+  fontSizeVal.textContent = newSize + 'px';
+  updateTextMarkerStyle();
+});
+function endSizeDrag(){ sizeDrag = null; }
+txtHandle.addEventListener('pointerup', endSizeDrag);
+txtHandle.addEventListener('pointercancel', endSizeDrag);
+
+/* --- левая нижняя ручка: ТОЛЬКО наклон (как в CapCut/InShot) ---
+   крутишь вокруг центра метки — меняется угол поворота; размер шрифта
+   размером кружка не задевается */
+let rotateDrag = null;
+txtHandleRotate.addEventListener('pointerdown', e => {
+  e.preventDefault(); e.stopPropagation();
+  txtHandleRotate.setPointerCapture(e.pointerId);
+  const rect = textMarker.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const angle0 = Math.atan2(e.clientY - cy, e.clientX - cx) * 180 / Math.PI;
+  rotateDrag = { cx, cy, angle0, rotation0: textRotation };
+});
+txtHandleRotate.addEventListener('pointermove', e => {
+  if (!rotateDrag) return;
+  const angle = Math.atan2(e.clientY - rotateDrag.cy, e.clientX - rotateDrag.cx) * 180 / Math.PI;
+  let newRot = rotateDrag.rotation0 + (angle - rotateDrag.angle0);
+  newRot = Math.max(-45, Math.min(45, Math.round(newRot)));
+  rotation.value = newRot;
+  rotationVal.textContent = newRot + '°';
+  textRotation = newRot;
+  updateTextMarkerStyle();
+});
+function endRotateDrag(){ rotateDrag = null; }
+txtHandleRotate.addEventListener('pointerup', endRotateDrag);
+txtHandleRotate.addEventListener('pointercancel', endRotateDrag);
+
+/* --- удаление текстового слоя --- */
+function deactivateText(){
+  textActive = false;
+  addTextBtn.classList.remove('active');
+  addTextBtnLabel.textContent = 'Добавить текст';
+  textEditor.style.display = 'none';
+  updateTextMarkerStyle();
+}
+txtDelete.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); });
+txtDelete.addEventListener('click', e => { e.stopPropagation(); deactivateText(); });
+removeTextBtn.addEventListener('click', deactivateText);
+
+/* --- кнопка "Добавить текст": как в CapCut — сразу открываем прямой ввод
+   на канвасе поверх видео (contenteditable), а не только поле в панели --- */
+addTextBtn.addEventListener('click', () => {
+  textActive = !textActive;
+  addTextBtn.classList.toggle('active', textActive);
+  addTextBtnLabel.textContent = textActive ? 'Текст добавлен' : 'Добавить текст';
+  textEditor.style.display = textActive ? 'block' : 'none';
+  updateTextMarkerStyle();
+  if (textActive) enterCanvasTextEdit(true);
+});
+
+/* --- прямое редактирование текста на канвасе: двойной тап/клик по тексту
+   включает contenteditable прямо поверх видео, без обязательного скролла
+   в боковую панель --- */
+function enterCanvasTextEdit(selectAll){
+  txtInner.setAttribute('contenteditable', 'true');
+  txtInner.focus();
+  if (selectAll) {
+    const range = document.createRange();
+    range.selectNodeContents(txtLabel);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+}
+function exitCanvasTextEdit(){
+  txtInner.removeAttribute('contenteditable');
+  const val = txtLabel.textContent.trim();
+  textValue.value = val;
+  updateFontLangNote();
+  updateTextMarkerStyle();
+}
+txtInner.addEventListener('dblclick', e => {
+  e.stopPropagation();
+  enterCanvasTextEdit(true);
+});
+// на тачскринах двойной тап эмулируем через два быстрых pointerdown подряд
+let lastTapTs = 0;
+txtInner.addEventListener('pointerdown', e => {
+  const now = Date.now();
+  if (now - lastTapTs < 320) { e.stopPropagation(); enterCanvasTextEdit(true); }
+  lastTapTs = now;
+});
+txtInner.addEventListener('input', () => {
+  textValue.value = txtLabel.textContent;
+  updateFontLangNote();
+  qbSizeVal.textContent = fontSize.value; // держим мини-панель актуальной без полного ре-рендера
+});
+txtInner.addEventListener('blur', exitCanvasTextEdit);
+txtInner.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); txtInner.blur(); }
+});
+// пока текст редактируется на канвасе — не начинаем перетаскивание блока
+textMarker.addEventListener('pointerdown', e => {
+  if (txtInner.getAttribute('contenteditable') === 'true') e.stopPropagation();
+}, true);
+
+/* --- быстрая мини-панель над текстом (CapCut-style): размер и цвет без
+   похода в боковую панель --- */
+qbSizeDown.addEventListener('click', e => {
+  e.stopPropagation();
+  fontSize.value = Math.max(16, parseInt(fontSize.value, 10) - 4);
+  fontSizeVal.textContent = fontSize.value + 'px';
+  updateTextMarkerStyle();
+});
+qbSizeUp.addEventListener('click', e => {
+  e.stopPropagation();
+  fontSize.value = Math.min(140, parseInt(fontSize.value, 10) + 4);
+  fontSizeVal.textContent = fontSize.value + 'px';
+  updateTextMarkerStyle();
+});
+qbColor.addEventListener('pointerdown', e => e.stopPropagation());
+qbColor.addEventListener('input', () => { textColor.value = qbColor.value; updateTextMarkerStyle(); });
+qbEditBtn.addEventListener('pointerdown', e => e.stopPropagation());
+qbEditBtn.addEventListener('click', e => { e.stopPropagation(); enterCanvasTextEdit(true); });
+txtQuickBar.addEventListener('pointerdown', e => e.stopPropagation());
+
+/* --- вкладки редактора текста: Шрифт / Стиль / Эффекты / Анимации --- */
+document.querySelectorAll('.ttab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.ttab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tpane').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.querySelector(`.tpane[data-pane="${tab.dataset.tab}"]`).classList.add('active');
+  });
+});
+
+/* --- жирный / курсив --- */
+boldBtn.addEventListener('click', () => {
+  textBold = !textBold;
+  boldBtn.classList.toggle('active', textBold);
+  updateTextMarkerStyle();
+});
+italicBtn.addEventListener('click', () => {
+  textItalic = !textItalic;
+  italicBtn.classList.toggle('active', textItalic);
+  updateTextMarkerStyle();
+});
+
+/* --- чипы эффектов и анимаций --- */
+fxChips.addEventListener('click', e => {
+  const btn = e.target.closest('.chip');
+  if (!btn) return;
+  textFx = btn.dataset.v;
+  [...fxChips.children].forEach(c => c.classList.toggle('active', c === btn));
+  fxTuneWrap.style.display = (textFx !== 'none') ? 'block' : 'none';
+  updateTextMarkerStyle();
+});
+fxIntensity.addEventListener('input', () => { fxIntensityVal.textContent = fxIntensity.value; updateTextMarkerStyle(); });
+fxSize.addEventListener('input', () => { fxSizeVal.textContent = fxSize.value; updateTextMarkerStyle(); });
+animChips.addEventListener('click', e => {
+  const btn = e.target.closest('.animChip');
+  if (!btn) return;
+  textAnim = btn.dataset.v;
+  [...animChips.children].forEach(c => c.classList.toggle('active', c === btn));
+  // сразу проигрываем то же движение на самом тексте на видео — наглядный
+  // предпросмотр анимации, а не только статичная кнопка
+  updateTextMarkerStyle();
+});
+
+[textValue, fontKey, textColor, strokeWidth, strokeColor].forEach(el => {
+  el.addEventListener('input', updateTextMarkerStyle);
+});
+
+/* --- предупреждение, если выбран латинский шрифт для русского текста --- */
+const fontLangNote = document.getElementById('fontLangNote');
+function updateFontLangNote(){
+  const hasCyrillic = /[\u0400-\u04FF]/.test(textValue.value);
+  fontLangNote.style.display = (hasCyrillic && LATIN_ONLY_FONTS.has(fontKey.value)) ? 'block' : 'none';
+}
+[textValue, fontKey].forEach(el => el.addEventListener('input', updateFontLangNote));
+updateFontLangNote();
+fontSize.addEventListener('input', () => { fontSizeVal.textContent = fontSize.value + 'px'; updateTextMarkerStyle(); });
+strokeWidth.addEventListener('input', () => { strokeWidthVal.textContent = strokeWidth.value + 'px'; updateTextMarkerStyle(); });
+rotation.addEventListener('input', () => {
+  textRotation = parseInt(rotation.value, 10) || 0;
+  rotationVal.textContent = textRotation + '°';
+  updateTextMarkerStyle();
+});
+
+/* ---------- предпросмотр эффектов прямо на видео (без ожидания конвертации) ----------
+   Это приблизительные CSS-аналоги серверных ffmpeg-фильтров — чтобы сразу
+   увидеть направление эффекта на глаз. Точный результат (тот, что попадёт в
+   стикер) всегда считает ffmpeg на сервере (можно выбрать сразу несколько
+   эффектов — здесь их CSS-приближения комбинируются одновременно). */
+const pixelPreviewCtx = effectPixelCanvas.getContext('2d');
+
+// Для "статических" (цветных/стилевых) эффектов CSS-функция принимает долю
+// интенсивности (0..1) и возвращает CSS filter-функцию — это грубая, но
+// достаточная для превью замена server-side split+blend по интенсивности.
+const EFFECT_CSS_FILTERS = {
+  bw:        p => `grayscale(${p})`,
+  sepia:     p => `sepia(${(0.85*p).toFixed(2)})`,
+  vintage:   p => `sepia(${(0.35*p).toFixed(2)}) contrast(${(1+0.08*p).toFixed(2)}) saturate(${(1-0.2*p).toFixed(2)})`,
+  vhs:       p => `contrast(${(1+0.08*p).toFixed(2)}) saturate(${(1-0.2*p).toFixed(2)}) brightness(${(1+0.03*p).toFixed(2)})`,
+  glitch:    p => `contrast(${(1+0.1*p).toFixed(2)}) saturate(${(1+0.25*p).toFixed(2)}) hue-rotate(${(4*p).toFixed(1)}deg)`,
+  pop:       p => `saturate(${(1+0.6*p).toFixed(2)}) contrast(${(1+0.15*p).toFixed(2)})`,
+  warm:      p => `sepia(${(0.18*p).toFixed(2)}) saturate(${(1+0.15*p).toFixed(2)}) hue-rotate(${(-8*p).toFixed(1)}deg)`,
+  cold:      p => `saturate(${(1+0.05*p).toFixed(2)}) hue-rotate(${(8*p).toFixed(1)}deg)`,
+  pixel:     () => '', // рисуется через canvas ниже, не через CSS-фильтр
+  vignette:  () => '',
+  noir:      p => `grayscale(${p}) contrast(${(1+0.25*p).toFixed(2)})`,
+  dreamy:    p => `blur(${(1*p).toFixed(2)}px) brightness(${(1+0.05*p).toFixed(2)}) saturate(${(1+0.12*p).toFixed(2)})`,
+  cyberpunk: p => `contrast(${(1+0.2*p).toFixed(2)}) saturate(${(1+0.3*p).toFixed(2)}) hue-rotate(${(-15*p).toFixed(1)}deg)`,
+  oldfilm:   p => `sepia(${(0.4*p).toFixed(2)}) contrast(${(1+0.05*p).toFixed(2)}) saturate(${(1-0.25*p).toFixed(2)})`,
+  duotone:   p => `grayscale(${p}) sepia(${(0.3*p).toFixed(2)}) hue-rotate(180deg) saturate(${(1+1.2*p).toFixed(2)})`,
+  thermal:   p => `hue-rotate(${(90*p).toFixed(1)}deg) saturate(${(1+2*p).toFixed(2)}) contrast(${(1+0.3*p).toFixed(2)})`,
+  blur:      p => `blur(${(3*p).toFixed(2)}px)`,
+  sharpen:   p => `contrast(${(1+0.2*p).toFixed(2)}) saturate(${(1+0.1*p).toFixed(2)})`,
+  invert:    p => `invert(${p})`,
+  posterize: p => `contrast(${(1+0.1*p).toFixed(2)}) saturate(${(1+0.3*p).toFixed(2)})`,
+  // motionblur — приближение через обычное CSS-размытие (реальный tmix
+  // считается только на сервере)
+  motionblur:p => `blur(${(2.2*p).toFixed(2)}px)`,
+};
+const EFFECT_VIGNETTE = new Set(['vintage', 'vignette', 'noir', 'oldfilm']);
+// Динамические (анимированные) эффекты — реализованы отдельными CSS-классами
+// с keyframes на videoWrap/srcPreview, интенсивность передаётся через
+// CSS-переменные.
+const DYNAMIC_ANIM_KEYS = new Set(['blink', 'shake', 'distort', 'glow']);
+
+function applyEffectVignette(active){
+  effectOverlay.style.boxShadow = active ? 'inset 0 0 90px 40px rgba(0,0,0,.55)' : 'none';
+}
+
+let pixelRafId = null;
+function stopPixelPreview(){
+  if (pixelRafId) cancelAnimationFrame(pixelRafId);
+  pixelRafId = null;
+  effectPixelCanvas.style.display = 'none';
+}
+function startPixelPreview(){
+  effectPixelCanvas.style.display = 'block';
+  const smallSize = 48; // грубость пикселизации для превью (у сервера — 64px)
+  const small = document.createElement('canvas');
+  small.width = smallSize; small.height = smallSize;
+  const smallCtx = small.getContext('2d');
+  (function draw(){
+    const w = srcPreview.clientWidth, h = srcPreview.clientHeight;
+    if (w && h && srcPreview.readyState >= 2) {
+      effectPixelCanvas.width = w;
+      effectPixelCanvas.height = h;
+      smallCtx.drawImage(srcPreview, 0, 0, smallSize, smallSize);
+      pixelPreviewCtx.imageSmoothingEnabled = false;
+      pixelPreviewCtx.drawImage(small, 0, 0, smallSize, smallSize, 0, 0, w, h);
+    }
+    pixelRafId = requestAnimationFrame(draw);
+  })();
+}
+
+function updateEffectPreview(){
+  stopPixelPreview();
+  videoWrap.classList.remove('fxBlink', 'fxShake', 'fxDistort', 'fxGlow');
+  srcPreview.style.opacity = '';
+
+  const parts = [];
+  let vignetteOn = false;
+  let pixelOn = false;
+  selectedEffects.forEach((intensity, key) => {
+    const p = Math.max(0, Math.min(1, intensity / 100));
+    if (key === 'pixel') { pixelOn = true; return; }
+    if (EFFECT_VIGNETTE.has(key)) vignetteOn = true;
+    if (DYNAMIC_ANIM_KEYS.has(key)) {
+      videoWrap.classList.add('fx' + key.charAt(0).toUpperCase() + key.slice(1));
+      if (key === 'blink') videoWrap.style.setProperty('--fxBlinkAmt', (0.25 + 0.55 * p).toFixed(2));
+      if (key === 'shake') videoWrap.style.setProperty('--fxShakeAmp', (2 + 8 * p).toFixed(1) + 'px');
+      if (key === 'distort') videoWrap.style.setProperty('--fxDistortSkew', (1 + 5 * p).toFixed(1) + 'deg');
+      if (key === 'glow') videoWrap.style.setProperty('--fxGlowSpread', (4 + 18 * p).toFixed(0) + 'px');
+      return;
+    }
+    const fn = EFFECT_CSS_FILTERS[key];
+    if (fn) { const css = fn(p); if (css) parts.push(css); }
+  });
+
+  srcPreview.style.filter = parts.join(' ');
+  applyEffectVignette(vignetteOn);
+  effectPreviewNote.style.display = selectedEffects.size ? 'block' : 'none';
+  if (pixelOn) startPixelPreview();
+}
+updateEffectPreview();
+
+/* --- рендер строк "выбранный эффект + ползунок интенсивности" --- */
+function renderSelectedEffects(){
+  fxSelectedList.innerHTML = '';
+  fxSelectedWrap.style.display = selectedEffects.size ? 'block' : 'none';
+  selectedEffects.forEach((intensity, key) => {
+    const chip = document.querySelector(`.effectChip[data-v="${key}"]`);
+    const label = chip ? chip.textContent : key;
+    const row = document.createElement('div');
+    row.className = 'fxSelectedRow';
+    row.innerHTML = `
+      <span class="fxName">${label}</span>
+      <input type="range" min="0" max="100" value="${intensity}" data-key="${key}">
+      <span class="fxIntVal">${intensity}</span>
+      <button type="button" class="fxRemove" data-key="${key}" title="Убрать эффект">×</button>
+    `;
+    fxSelectedList.appendChild(row);
+  });
+}
+
+function toggleEffect(key){
+  if (selectedEffects.has(key)) {
+    selectedEffects.delete(key);
+  } else {
+    if (selectedEffects.size >= {{ max_simultaneous_effects }}) return;
+    selectedEffects.set(key, DEFAULT_EFFECT_INTENSITY);
+  }
+  document.querySelectorAll('.effectChip').forEach(c => c.classList.toggle('active', selectedEffects.has(c.dataset.v)));
+  renderSelectedEffects();
+  updateEffectPreview();
+}
+
+document.querySelectorAll('.effectChip').forEach(btn => {
+  btn.addEventListener('click', () => toggleEffect(btn.dataset.v));
+});
+
+fxSelectedList.addEventListener('input', (e) => {
+  if (e.target.matches('input[type=range]')) {
+    const key = e.target.dataset.key;
+    const val = parseInt(e.target.value, 10) || 0;
+    selectedEffects.set(key, val);
+    e.target.nextElementSibling.textContent = val;
+    updateEffectPreview();
+  }
+});
+fxSelectedList.addEventListener('click', (e) => {
+  const btn = e.target.closest('.fxRemove');
+  if (btn) toggleEffect(btn.dataset.key);
+});
+
+/* --- левая узкая панель вкладок (Исходник / Текст / Эффекты / Фон), как в CapCut ---
+   Переключает видимость соответствующей карточки настроек. Превью видео и
+   кнопка «Сделать стикер» находятся вне вкладок и остаются видны всегда. */
+document.querySelectorAll('.railBtn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.railBtn').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.tabPanel').forEach(p => p.classList.toggle('active', p.dataset.tabpanel === tab));
+    // на мобильных прокручиваем к панели, чтобы не заслонялась зафиксированным превью
+    if (window.innerWidth <= 820) {
+      const panel = document.querySelector(`.tabPanel[data-tabpanel="${tab}"]`);
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+});
+
+/* ---------- очередь задач: карточка на каждую конвертацию ---------- */
+let jobCardSeq = 0;
+const JOB_POLL_MS = 900;
+
+function createJobCard(initialStage){
+  jobCardSeq += 1;
+  jobsEmpty.style.display = 'none';
+
+  const el = document.createElement('div');
+  el.className = 'jobCard';
+  el.innerHTML = `
+    <div class="tile">
+      <div class="placeholder jobStagePlaceholder">
+        <span class="spinner"></span>
+        <div class="jobStageText"></div>
+      </div>
+      <div class="dim">512×512</div>
+    </div>
+    <div class="stats" style="display:none;">
+      <div><small>размер файла</small><b class="statSize">—</b></div>
+      <div><small>длительность</small><b class="statDur">—</b></div>
+      <div><small>fps</small><b class="statFps">—</b></div>
+      <div class="ok"><small>укладывается в 256 КБ</small><b class="statFit">—</b></div>
+    </div>
+    <a class="dl" download style="display:none;">Скачать sticker.webm</a>
+    <div class="err" style="display:none;"></div>
+  `;
+  el.querySelector('.jobStageText').textContent = initialStage;
+  // новые задачи сверху — не нужно скроллить вниз, чтобы увидеть только что запущенную
+  jobsList.prepend(el);
+  return el;
+}
+
+function jobCardError(card, message){
+  const t = card.querySelector('.tile');
+  t.classList.add('isError');
+  t.innerHTML = '<div class="placeholder">Не получилось</div><div class="dim">512×512</div>';
+  const e = card.querySelector('.err');
+  e.textContent = message;
+  e.style.display = 'block';
+}
+
+function pollJob(jobId, card){
+  const timer = setInterval(async () => {
+    let data;
+    try {
+      const res = await fetch('/status/' + jobId);
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Задача не найдена');
+    } catch (e) {
+      clearInterval(timer);
+      jobCardError(card, 'Не получилось: ' + e.message);
+      return;
+    }
+
+    if (data.status === 'queued' || data.status === 'processing') {
+      const stageText = card.querySelector('.jobStageText');
+      if (stageText) stageText.textContent = data.stage || 'Обрабатываю…';
+      return;
+    }
+
+    clearInterval(timer);
+
+    if (data.status === 'error') {
+      jobCardError(card, 'Не получилось: ' + data.error + (data.detail ? ('\n' + data.detail) : ''));
+      return;
+    }
+
+    // done — рендерим готовый стикер прямо в его карточке
+    card.querySelector('.tile').innerHTML =
+      `<video src="/preview/${data.file}" autoplay loop muted playsinline></video><div class="dim">512×512</div>`;
+    const statsEl = card.querySelector('.stats');
+    statsEl.style.display = 'grid';
+    card.querySelector('.statSize').textContent = (data.size_bytes/1024).toFixed(1) + ' КБ';
+    card.querySelector('.statDur').textContent = data.duration + ' с';
+    card.querySelector('.statFps').textContent = data.fps + ' fps';
+    const fitOk = data.size_bytes <= 256*1024;
+    const fitEl = card.querySelector('.statFit');
+    fitEl.textContent = fitOk ? 'да' : 'нет, ' + (data.size_bytes/1024).toFixed(0) + ' КБ';
+    fitEl.parentElement.className = fitOk ? 'ok' : 'warn';
+
+    const dl = card.querySelector('.dl');
+    dl.href = '/download/' + data.file;
+    dl.style.display = 'block';
+  }, JOB_POLL_MS);
+}
+
+/* ---------- отправка на конвертацию ---------- */
+// Кнопка больше не блокируется на всё время конвертации: /convert сразу
+// отвечает job_id, а сама обработка идёт в фоне на сервере (и таких задач
+// может выполняться сразу несколько параллельно) — можно тут же поменять
+// настройки и запустить следующую, не дожидаясь предыдущей.
+goBtn.addEventListener('click', async () => {
+  if (!currentFile && !currentSourceJobId) return;
+  errBox.style.display = 'none';
+
+  const fd = new FormData();
+  if (currentSourceJobId) {
+    fd.append('source_job_id', currentSourceJobId);
+  } else {
+    fd.append('video', currentFile);
+  }
+  fd.append('start', startRange.value || 0);
+  fd.append('fit_mode', fitMode.value);
+  fd.append('fps', document.getElementById('fps').value);
+  fd.append('fit_target', document.getElementById('fitTarget').checked ? '1' : '0');
+  fd.append('remove_bg', removeBg.checked ? '1' : '0');
+  fd.append('bg_model', document.getElementById('bgModel').value);
+  fd.append('auto_loop', autoLoop.checked ? '1' : '0');
+
+  fd.append('crop_x', manualCrop.x);
+  fd.append('crop_y', manualCrop.y);
+  fd.append('crop_w', manualCrop.w);
+  fd.append('crop_h', manualCrop.h);
+
+  const effectsPayload = Array.from(selectedEffects.entries()).map(([key, intensity]) => ({ key, intensity }));
+  fd.append('effects_json', JSON.stringify(effectsPayload));
+
+  if (textActive && textValue.value.trim()) {
+    fd.append('text', textValue.value.trim());
+    fd.append('font_key', fontKey.value);
+    fd.append('font_size', fontSize.value);
+    fd.append('text_color', textColor.value);
+    fd.append('stroke_color', strokeColor.value);
+    fd.append('stroke_width', strokeWidth.value);
+    fd.append('text_bold', textBold ? '1' : '0');
+    fd.append('text_italic', textItalic ? '1' : '0');
+    fd.append('text_effect', textFx);
+    fd.append('text_fx_intensity', fxIntensity.value);
+    fd.append('text_fx_size', fxSize.value);
+    fd.append('text_anim', textAnim);
+    fd.append('text_rotation', textRotation);
+    fd.append('text_x', textPos.x);
+    fd.append('text_y', textPos.y);
+  }
+
+  const card = createJobCard(removeBg.checked ? 'В очереди — вырежу фон и сконвертирую…' : 'В очереди…');
+
+  // Кнопку блокируем лишь на время самого запроса постановки в очередь
+  // (доли секунды) — чтобы не наплодить дублей от двойного клика, а не на
+  // всю конвертацию.
+  goBtn.disabled = true;
+  spin.style.display = 'inline-block';
+  try {
+    const res = await fetch('/convert', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      throw new Error(data.error + (data.detail ? ('\n' + data.detail) : ''));
+    }
+    pollJob(data.job_id, card);
+  } catch (e) {
+    jobCardError(card, 'Не получилось: ' + e.message);
+  } finally {
+    goBtn.disabled = false;
+    spin.style.display = 'none';
+  }
+});
+</script>
+</body>
+</html>

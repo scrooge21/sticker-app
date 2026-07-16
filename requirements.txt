@@ -1,0 +1,8 @@
+Flask>=3.0,<4.0
+gunicorn>=21.2
+yt-dlp>=2024.12.6
+rembg>=2.0.65
+onnxruntime>=1.17
+Pillow>=10.0
+numpy>=1.24
+opencv-python-headless>=4.9
